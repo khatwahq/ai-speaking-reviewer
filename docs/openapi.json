@@ -204,7 +204,14 @@
             "description": "The Idempotency-Key was already used with a different request"
           },
           "422": {
-            "description": "Unknown pack_id, or minutes that do not match the pack"
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
           }
         },
         "parameters": [

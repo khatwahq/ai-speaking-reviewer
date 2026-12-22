@@ -56,7 +56,6 @@ def _is_same_request(req: ExtraRequest, body: schemas.ExtraRequestIn) -> bool:
     status_code=201,
     responses={
         409: {"description": "The Idempotency-Key was already used with a different request"},
-        422: {"description": "Unknown pack_id, or minutes that do not match the pack"},
     },
 )
 def request_extra(

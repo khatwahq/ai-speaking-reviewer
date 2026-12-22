@@ -200,6 +200,9 @@
               }
             }
           },
+          "409": {
+            "description": "The Idempotency-Key was already used with a different request"
+          },
           "422": {
             "description": "Validation Error",
             "content": {

@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://speaking_reviewer:speaking_reviewer@localhost:5432/speaking_reviewer"
     admin_key: str = ""
     key_pepper: str = ""
+    heartbeat_file: str = "/tmp/worker-heartbeat"  # noqa: S108  (the worker touches it; the container healthcheck reads it)
     audio_dir: str = "./data/audio"
     max_upload_bytes: int = 2 * 1024 * 1024  # 30 s of 16 kHz mono PCM16 is about 1 MB
     provider: str = "azure"  # 'azure' | 'stub'
@@ -26,6 +27,16 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+
+    def require_secrets(self) -> None:
+        """Fail fast at startup: without these the service cannot authenticate anyone (names only, never values)."""
+        missing = [
+            name
+            for name, value in (("AISR_ADMIN_KEY", self.admin_key), ("AISR_KEY_PEPPER", self.key_pepper))
+            if not value
+        ]
+        if missing:
+            raise RuntimeError("missing required settings: " + ", ".join(missing))
 
 
 @lru_cache

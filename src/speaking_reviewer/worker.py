@@ -3,8 +3,10 @@
 import logging
 import signal
 import threading
+from pathlib import Path
 
 from speaking_reviewer import jobs
+from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.providers import get_provider
@@ -18,7 +20,9 @@ ERROR_SECONDS = 5.0
 
 def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
     """Process jobs until `stop` is set; the job in hand is always finished first."""
+    heartbeat = Path(get_settings().heartbeat_file)
     while not stop.is_set():
+        heartbeat.touch()  # the container healthcheck: a worker stuck for minutes stops touching it
         sessions = get_session()
         try:
             busy = jobs.run_once(next(sessions), pipeline)
@@ -34,6 +38,7 @@ def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    get_settings().require_secrets()
     # Built once, so a missing provider setting stops the worker here instead of failing every queued attempt.
     pipeline = AssessmentPipeline(get_provider(), get_storage())
     stop = threading.Event()

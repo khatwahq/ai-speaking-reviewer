@@ -1,0 +1,65 @@
+# Production stack for the dedicated AI Speaking Reviewer VPS. Secrets come from deploy/.env on the server (see
+# deploy/env.example); nothing secret is in this file. Only the API is published, and only on localhost: put the
+# reverse proxy (TLS) in front of 127.0.0.1:8000.
+name: ai-speaking-reviewer
+
+x-app: &app
+  image: ${AISR_IMAGE:?set AISR_IMAGE to the image to run (pinned by digest)}
+  env_file: .env
+  restart: unless-stopped
+  environment:
+    AISR_DATABASE_URL: postgresql+psycopg://aisr:${POSTGRES_PASSWORD:?}@db:5432/aisr
+  volumes:
+    - audio:/data/audio
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+  api:
+    <<: *app
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  worker:
+    <<: *app
+    command: ["python", "-m", "speaking_reviewer.worker"]
+    stop_grace_period: 60s  # SIGTERM lets the job in hand finish (a 30 s clip plus the provider call)
+    healthcheck:  # the worker touches its heartbeat file every few seconds
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/worker-heartbeat')<120 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  db:
+    image: mirror.gcr.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: aisr
+      POSTGRES_USER: aisr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aisr -d aisr"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+  audio:

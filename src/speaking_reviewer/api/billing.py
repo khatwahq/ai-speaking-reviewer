@@ -1,0 +1,241 @@
+"""Packs and prices, manual minute grants, and the usage report for the Control Plane.
+
+Money is an integer in minor units with a currency (`price_minor` + `currency`); provider cost stays in micro-USD.
+"""
+
+import uuid
+from datetime import date, datetime, timedelta
+from typing import Annotated, Literal, Self
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session
+
+from speaking_reviewer import ledger
+from speaking_reviewer.api.admin import MS_PER_MIN, _tenant
+from speaking_reviewer.api.deps import current_tenant, require_admin
+from speaking_reviewer.api.schemas import MAX_MINUTES, PACK_ID_PATTERN
+from speaking_reviewer.db import get_session
+from speaking_reviewer.models import (
+    ExtraRequest,
+    ExtraStatus,
+    MinuteGrant,
+    Tenant,
+    TenantPacks,
+    UsageEntry,
+)
+
+admin_router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], tags=["admin"])
+tenant_router = APIRouter(prefix="/v1", tags=["tenant"])
+
+Currency = Literal["USD"]
+MAX_PRICE_MINOR = 1_000_000_000_000
+MAX_PACKS = 20
+MAX_REPORT_DAYS = 400
+
+
+class Pack(BaseModel):
+    id: str = Field(pattern=PACK_ID_PATTERN)
+    minutes: int = Field(strict=True, gt=0, le=MAX_MINUTES)
+    price_minor: int = Field(strict=True, ge=0, le=MAX_PRICE_MINOR)
+
+
+class PacksOut(BaseModel):
+    version: int
+    currency: Currency
+    packs: list[Pack]
+
+
+class PacksIn(BaseModel):
+    version: int = Field(strict=True, ge=0)  # the version being replaced (0 = none yet)
+    currency: Currency = "USD"
+    packs: list[Pack] = Field(max_length=MAX_PACKS)
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> Self:
+        if len({p.id for p in self.packs}) != len(self.packs):
+            raise ValueError("pack ids must be unique")
+        return self
+
+
+def _packs_out(row: TenantPacks | None) -> PacksOut:
+    if row is None:
+        return PacksOut(version=0, currency="USD", packs=[])
+    return PacksOut(version=row.version, currency=row.currency, packs=row.packs)
+
+
+@admin_router.get("/tenants/{tenant_id}/packs", response_model=PacksOut)
+def get_packs(tenant_id: uuid.UUID, db: Session = Depends(get_session)):
+    _tenant(db, tenant_id)
+    return _packs_out(db.get(TenantPacks, tenant_id))
+
+
+@admin_router.put("/tenants/{tenant_id}/packs", response_model=PacksOut)
+def put_packs(tenant_id: uuid.UUID, body: PacksIn, db: Session = Depends(get_session)):
+    _tenant(db, tenant_id, lock=True)  # serialises writers, so the version check holds
+    row = db.get(TenantPacks, tenant_id)
+    current = row.version if row else 0
+    if body.version != current:
+        raise HTTPException(409, f"stale version: current is {current}")
+    if row is None:
+        row = TenantPacks(tenant_id=tenant_id)
+        db.add(row)
+    row.version = current + 1
+    row.currency = body.currency
+    row.packs = [p.model_dump() for p in body.packs]
+    db.commit()
+    return _packs_out(row)
+
+
+@tenant_router.get("/packs", response_model=PacksOut)
+def my_packs(tenant: Tenant = Depends(current_tenant), db: Session = Depends(get_session)):
+    return _packs_out(db.get(TenantPacks, tenant.id))
+
+
+class GrantIn(BaseModel):
+    minutes: int = Field(strict=True, gt=0, le=MAX_MINUTES)
+    reason: str = Field(min_length=1, max_length=500)
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    decided_by: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_cycle_start: date | None = None
+
+
+class GrantOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    ms: int
+    reason: str
+    idempotency_key: str
+    cycle_start: date
+    granted_by: str | None
+    created_at: datetime
+
+
+@admin_router.post("/tenants/{tenant_id}/grants", response_model=GrantOut, status_code=201)
+def grant_minutes(tenant_id: uuid.UUID, body: GrantIn, response: Response, db: Session = Depends(get_session)):
+    """Add minutes to the current cycle. A repeat of the same key answers 200 with the first grant."""
+    tenant = _tenant(db, tenant_id, lock=True)
+    existing = db.scalar(
+        select(MinuteGrant).where(
+            MinuteGrant.tenant_id == tenant_id, MinuteGrant.idempotency_key == body.idempotency_key
+        )
+    )
+    if existing is not None:
+        if (existing.ms, existing.reason) != (body.minutes * MS_PER_MIN, body.reason):
+            raise HTTPException(409, "idempotency key reused with a different request")
+        response.status_code = 200
+        return existing
+    start = ledger.standing(db, tenant).cycle_start
+    if body.expected_cycle_start not in (None, start):
+        raise HTTPException(409, f"cycle moved: current cycle starts {start.isoformat()}")
+    grant = MinuteGrant(
+        tenant_id=tenant_id,
+        ms=body.minutes * MS_PER_MIN,
+        reason=body.reason,
+        idempotency_key=body.idempotency_key,
+        cycle_start=start,
+        granted_by=body.decided_by,
+    )
+    db.add(grant)
+    db.commit()
+    return grant
+
+
+class UsageTotals(BaseModel):
+    attempts: int = 0
+    billed_ms: int = 0
+    extra_ms: int = 0  # approved extra requests
+    grant_ms: int = 0  # manual grants
+    cost_micro_usd: int = 0
+    storage_bytes: int = 0
+    pack_amount_minor: int = 0  # approved requests that named a pack
+    currency: Currency = "USD"
+
+
+class UsageRow(UsageTotals):
+    tenant_id: uuid.UUID
+    slug: str
+    cycle_start: date
+    pool_ms: int
+
+
+class UsageReport(BaseModel):
+    from_date: date = Field(serialization_alias="from")
+    to_date: date = Field(serialization_alias="to")
+    rows: list[UsageRow]
+    totals: UsageTotals
+
+
+@admin_router.get("/reports/usage", response_model=UsageReport)
+def usage_report(
+    from_date: Annotated[date, Query(alias="from")],
+    to_date: Annotated[date, Query(alias="to")],
+    tenant_id: uuid.UUID | None = None,
+    db: Session = Depends(get_session),
+):
+    """One row per tenant and cycle that has usage or added minutes, for cycles starting in [from, to].
+
+    `pool_ms` is the pool at the cycle's last charge; a cycle without charges shows the tenant's pool today.
+    """
+    if not timedelta(0) <= to_date - from_date <= timedelta(days=MAX_REPORT_DAYS):
+        raise HTTPException(422, f"'to' must be 0-{MAX_REPORT_DAYS} days after 'from'")
+
+    def grouped(model, *columns, where=()):
+        q = (
+            select(model.tenant_id, model.cycle_start, *columns)
+            .where(model.cycle_start.between(from_date, to_date), *where)
+            .group_by(model.tenant_id, model.cycle_start)
+        )
+        if tenant_id is not None:
+            q = q.where(model.tenant_id == tenant_id)
+        return db.execute(q).mappings().all()
+
+    cells: dict[tuple[uuid.UUID, date], dict[str, int]] = {}
+    for found in (
+        grouped(
+            UsageEntry,
+            func.count().label("attempts"),
+            func.sum(UsageEntry.billed_ms).label("billed_ms"),
+            func.sum(UsageEntry.cost_micro_usd).label("cost_micro_usd"),
+            func.sum(UsageEntry.storage_bytes).label("storage_bytes"),
+        ),
+        grouped(
+            ExtraRequest,
+            func.sum(ExtraRequest.ms).label("extra_ms"),
+            func.coalesce(func.sum(ExtraRequest.price_minor), 0).label("pack_amount_minor"),
+            where=(ExtraRequest.status == ExtraStatus.APPROVED,),
+        ),
+        grouped(MinuteGrant, func.sum(MinuteGrant.ms).label("grant_ms")),
+    ):
+        for record in found:
+            cell = cells.setdefault((record["tenant_id"], record["cycle_start"]), {})
+            cell.update({k: int(v) for k, v in record.items() if k not in ("tenant_id", "cycle_start")})
+
+    pools = {
+        (t, c): pool
+        for t, c, pool in db.execute(
+            select(UsageEntry.tenant_id, UsageEntry.cycle_start, UsageEntry.pool_ms)
+            .where(UsageEntry.cycle_start.between(from_date, to_date), UsageEntry.pool_ms.is_not(None))
+            .ext(distinct_on(UsageEntry.tenant_id, UsageEntry.cycle_start))
+            .order_by(UsageEntry.tenant_id, UsageEntry.cycle_start, UsageEntry.created_at.desc())
+        )
+    }
+    tenants = {t.id: t for t in db.scalars(select(Tenant).where(Tenant.id.in_({t for t, _ in cells})))}
+    rows = [
+        UsageRow(
+            tenant_id=t,
+            slug=tenants[t].slug,
+            cycle_start=c,
+            pool_ms=pools.get((t, c), tenants[t].pool_ms),
+            **values,
+        )
+        for (t, c), values in cells.items()
+    ]
+    rows.sort(key=lambda r: (r.cycle_start, r.slug))
+    totals = UsageTotals(
+        **{name: sum(getattr(r, name) for r in rows) for name in UsageTotals.model_fields if name != "currency"}
+    )
+    return UsageReport(from_date=from_date, to_date=to_date, rows=rows, totals=totals)

@@ -1,11 +1,16 @@
 import uuid
 from datetime import date, datetime
+from typing import Annotated, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import Header
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from speaking_reviewer.models import ExtraStatus, TenantStatus
 
 MAX_MINUTES = 10_000_000
+PACK_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
+
+IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 
 
 class TenantCreate(BaseModel):
@@ -95,8 +100,17 @@ class StudentLimitIn(BaseModel):
 
 
 class ExtraRequestIn(BaseModel):
-    minutes: int = Field(gt=0, le=MAX_MINUTES)
+    """Either `minutes`, or `pack_id` (minutes and price then come from the tenant's pack)."""
+
+    minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
+    pack_id: str | None = Field(default=None, pattern=PACK_ID_PATTERN)
     note: str = Field(default="", max_length=500)
+
+    @model_validator(mode="after")
+    def _something_asked(self) -> Self:
+        if self.minutes is None and self.pack_id is None:
+            raise ValueError("minutes or pack_id is required")
+        return self
 
 
 class ExtraRequestOut(BaseModel):
@@ -109,6 +123,18 @@ class ExtraRequestOut(BaseModel):
     cycle_start: date | None
     created_at: datetime
     decided_at: datetime | None
+    pack_id: str | None
+    price_minor: int | None
+    currency: str | None
+
+
+class AdminExtraRequestOut(ExtraRequestOut):
+    decided_by: str | None
+
+
+class DecisionIn(BaseModel):
+    decided_by: str | None = Field(default=None, min_length=1, max_length=128)
+    expected_cycle_start: date | None = None  # approve only: 409 if the tenant's cycle has moved on
 
 
 class UsageSummary(BaseModel):

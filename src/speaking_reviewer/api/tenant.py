@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,7 +9,7 @@ from speaking_reviewer.api import schemas
 from speaking_reviewer.api.admin import MS_PER_MIN, _standing_out
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.db import get_session
-from speaking_reviewer.models import ExtraRequest, StudentLimit, Tenant
+from speaking_reviewer.models import ExtraRequest, StudentLimit, Tenant, TenantPacks
 
 router = APIRouter(prefix="/v1", tags=["tenant"])
 
@@ -46,11 +46,47 @@ def set_student_limit(
     return _standing_out(ledger.standing(db, tenant, student_ref))
 
 
+def _is_same_request(req: ExtraRequest, body: schemas.ExtraRequestIn) -> bool:
+    return req.note == body.note and req.pack_id == body.pack_id and body.minutes in (None, req.ms // MS_PER_MIN)
+
+
 @router.post("/extra-requests", response_model=schemas.ExtraRequestOut, status_code=201)
 def request_extra(
-    body: schemas.ExtraRequestIn, tenant: Tenant = Depends(current_tenant), db: Session = Depends(get_session)
+    body: schemas.ExtraRequestIn,
+    idempotency_key: schemas.IdempotencyKey = None,
+    tenant: Tenant = Depends(current_tenant),
+    db: Session = Depends(get_session),
 ):
-    req = ExtraRequest(tenant_id=tenant.id, ms=body.minutes * MS_PER_MIN, note=body.note)
+    if idempotency_key is not None:
+        # The tenant row lock makes a concurrent double click wait and then find the first request.
+        db.execute(select(Tenant.id).where(Tenant.id == tenant.id).with_for_update())
+        existing = db.scalar(
+            select(ExtraRequest).where(
+                ExtraRequest.tenant_id == tenant.id, ExtraRequest.idempotency_key == idempotency_key
+            )
+        )
+        if existing is not None:
+            if not _is_same_request(existing, body):
+                raise HTTPException(409, "idempotency key reused with a different request")
+            return existing
+    minutes, price_minor, currency = body.minutes, None, None
+    if body.pack_id is not None:
+        offer = db.get(TenantPacks, tenant.id)
+        pack = next((p for p in offer.packs if p["id"] == body.pack_id), None) if offer else None
+        if pack is None:
+            raise HTTPException(422, "unknown pack_id")
+        if minutes not in (None, pack["minutes"]):
+            raise HTTPException(422, "minutes does not match the pack")
+        minutes, price_minor, currency = pack["minutes"], pack["price_minor"], offer.currency
+    req = ExtraRequest(
+        tenant_id=tenant.id,
+        ms=minutes * MS_PER_MIN,
+        note=body.note,
+        idempotency_key=idempotency_key,
+        pack_id=body.pack_id,
+        price_minor=price_minor,
+        currency=currency,
+    )
     db.add(req)
     db.commit()
     return req

@@ -10,6 +10,37 @@
     }
   ],
   "paths": {
+    "/v1/packs": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "My Packs",
+        "operationId": "my_packs_v1_packs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PacksOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/quota": {
       "get": {
         "tags": [
@@ -179,7 +210,27 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       },
       "get": {
         "tags": [
@@ -669,10 +720,29 @@
       "ExtraRequestIn": {
         "properties": {
           "minutes": {
-            "type": "integer",
-            "maximum": 10000000.0,
-            "exclusiveMinimum": 0.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Minutes"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
           },
           "note": {
             "type": "string",
@@ -682,10 +752,8 @@
           }
         },
         "type": "object",
-        "required": [
-          "minutes"
-        ],
-        "title": "ExtraRequestIn"
+        "title": "ExtraRequestIn",
+        "description": "Either `minutes`, or `pack_id` (minutes and price then come from the tenant's pack)."
       },
       "ExtraRequestOut": {
         "properties": {
@@ -738,6 +806,39 @@
               }
             ],
             "title": "Decided At"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
+          },
+          "price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Minor"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
           }
         },
         "type": "object",
@@ -749,7 +850,10 @@
           "note",
           "cycle_start",
           "created_at",
-          "decided_at"
+          "decided_at",
+          "pack_id",
+          "price_minor",
+          "currency"
         ],
         "title": "ExtraRequestOut"
       },
@@ -774,6 +878,61 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Pack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+            "title": "Id"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes"
+          },
+          "price_minor": {
+            "type": "integer",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Price Minor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "minutes",
+          "price_minor"
+        ],
+        "title": "Pack"
+      },
+      "PacksOut": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency"
+          },
+          "packs": {
+            "items": {
+              "$ref": "#/components/schemas/Pack"
+            },
+            "type": "array",
+            "title": "Packs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "currency",
+          "packs"
+        ],
+        "title": "PacksOut"
       },
       "Scores": {
         "properties": {

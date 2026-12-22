@@ -1,0 +1,194 @@
+"""Admin track: repeatable decisions, paging, idempotency, packs, grants and the usage report. Sample data only."""
+
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+
+from fastapi.testclient import TestClient
+
+from speaking_reviewer import ledger
+from speaking_reviewer.main import app
+from tests.conftest import ADMIN
+
+MIN = 60_000
+PACKS = [{"id": "small", "minutes": 100, "price_minor": 700}, {"id": "big", "minutes": 400, "price_minor": 2500}]
+
+
+def _ask(client, tenant, **body):
+    r = client.post("/v1/extra-requests", json=body, headers=tenant["headers"])
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _limit(client, tenant):
+    return client.get("/v1/quota", headers=tenant["headers"]).json()["tenant_limit_ms"]
+
+
+def _cycle(client, tenant):
+    return client.get(f"/admin/tenants/{tenant['id']}/standing", headers=ADMIN).json()["cycle_start"]
+
+
+def test_repeat_decision_returns_unchanged_record(client, tenant):
+    rid = _ask(client, tenant, minutes=10)["id"]
+    url = f"/admin/extra-requests/{rid}"
+    first = client.post(f"{url}/approve", json={"decided_by": "u-1"}, headers=ADMIN)
+    again = client.post(f"{url}/approve", json={"decided_by": "u-2"}, headers=ADMIN)
+    assert first.status_code == again.status_code == 200
+    assert again.json() == first.json() and again.json()["decided_by"] == "u-1"
+    assert client.post(f"{url}/reject", headers=ADMIN).status_code == 409
+    assert _limit(client, tenant) == 110 * MIN
+    assert client.get(url, headers=ADMIN).json() == first.json()
+    assert client.get(f"/admin/extra-requests/{uuid.uuid4()}", headers=ADMIN).status_code == 404
+    assert "decided_by" not in client.get("/v1/extra-requests", headers=tenant["headers"]).json()[0]
+
+
+def test_approve_only_into_the_expected_cycle(client, tenant):
+    rid = _ask(client, tenant, minutes=10)["id"]
+    url = f"/admin/extra-requests/{rid}/approve"
+    start = _cycle(client, tenant)
+    assert client.post(url, json={"expected_cycle_start": "2000-01-01"}, headers=ADMIN).status_code == 409
+    assert _limit(client, tenant) == 100 * MIN
+    r = client.post(url, json={"expected_cycle_start": start}, headers=ADMIN)
+    assert r.status_code == 200 and r.json()["cycle_start"] == start and r.json()["decided_by"] is None
+
+
+def test_extra_requests_paging_and_tenant_filter(client, tenant):
+    ids = [_ask(client, tenant, minutes=m)["id"] for m in (1, 2, 3, 4, 5)]
+    everything = client.get("/admin/extra-requests", headers=ADMIN)
+    assert [x["id"] for x in everything.json()] == ids and "x-next-cursor" not in everything.headers
+    seen, params = [], {"limit": 2, "tenant_id": tenant["id"]}
+    while True:
+        r = client.get("/admin/extra-requests", params=params, headers=ADMIN)
+        seen += [x["id"] for x in r.json()]
+        if "x-next-cursor" not in r.headers:
+            break
+        params["cursor"] = r.headers["x-next-cursor"]
+    assert seen == ids
+    assert client.get(f"/admin/extra-requests?tenant_id={uuid.uuid4()}", headers=ADMIN).json() == []
+    for bad in ("limit=0", "limit=201", "cursor=zzz"):
+        assert client.get(f"/admin/extra-requests?{bad}", headers=ADMIN).status_code == 422
+
+
+def test_key_creation_is_idempotent(client, tenant):
+    url = f"/admin/tenants/{tenant['id']}/keys"
+    headers = {**ADMIN, "Idempotency-Key": "click-1"}
+    first = client.post(url, json={"label": "a"}, headers=headers)
+    again = client.post(url, json={"label": "a"}, headers=headers)
+    assert first.status_code == 201 and first.json()["key"]
+    assert again.status_code == 200 and "key" not in again.json() and again.json()["id"] == first.json()["id"]
+    assert client.post(url, json={"label": "b"}, headers=headers).status_code == 409
+    assert len(client.get(url, headers=ADMIN).json()) == 2  # the fixture's key and one new
+
+
+def test_concurrent_double_click_creates_one_request(tenant):
+    headers = {**tenant["headers"], "Idempotency-Key": "click-1"}
+
+    def send(_):
+        return TestClient(app).post("/v1/extra-requests", json={"minutes": 10}, headers=headers)
+
+    with ThreadPoolExecutor(4) as pool:
+        replies = list(pool.map(send, range(4)))
+    assert {r.status_code for r in replies} == {201} and len({r.json()["id"] for r in replies}) == 1
+    changed = TestClient(app).post("/v1/extra-requests", json={"minutes": 11}, headers=headers)
+    assert changed.status_code == 409
+
+
+def test_packs_versioned_put_and_tenant_read(client, tenant):
+    url = f"/admin/tenants/{tenant['id']}/packs"
+    empty = {"version": 0, "currency": "USD", "packs": []}
+    assert client.get(url, headers=ADMIN).json() == empty
+    assert client.get("/v1/packs", headers=tenant["headers"]).json() == empty
+    r = client.put(url, json={"version": 0, "packs": PACKS}, headers=ADMIN)
+    assert r.status_code == 200 and r.json() == {"version": 1, "currency": "USD", "packs": PACKS}
+    assert client.put(url, json={"version": 0, "packs": []}, headers=ADMIN).status_code == 409
+    assert client.get("/v1/packs", headers=tenant["headers"]).json() == r.json()
+    for bad in (
+        [{"id": "a", "minutes": 1, "price_minor": 1.0}],
+        [{"id": "a", "minutes": 0, "price_minor": 1}],
+        [{"id": "a", "minutes": 1, "price_minor": -1}],
+        [PACKS[0], PACKS[0]],
+    ):
+        assert client.put(url, json={"version": 1, "packs": bad}, headers=ADMIN).status_code == 422
+    assert client.put(url, json={"version": 1, "currency": "X", "packs": []}, headers=ADMIN).status_code == 422
+    assert client.get(f"/admin/tenants/{uuid.uuid4()}/packs", headers=ADMIN).status_code == 404
+    assert client.get(url).status_code == 401
+
+
+def test_request_by_pack_keeps_the_price_snapshot(client, tenant):
+    url = f"/admin/tenants/{tenant['id']}/packs"
+    client.put(url, json={"version": 0, "packs": PACKS}, headers=ADMIN)
+    req = _ask(client, tenant, pack_id="small")
+    assert (req["ms"], req["pack_id"], req["price_minor"], req["currency"]) == (100 * MIN, "small", 700, "USD")
+    client.put(url, json={"version": 1, "packs": [{**PACKS[0], "price_minor": 900}]}, headers=ADMIN)
+    stored = client.get(f"/admin/extra-requests/{req['id']}", headers=ADMIN).json()
+    assert stored["price_minor"] == 700
+    for bad in ({"pack_id": "big"}, {"pack_id": "small", "minutes": 5}, {"note": "nothing"}):
+        assert client.post("/v1/extra-requests", json=bad, headers=tenant["headers"]).status_code == 422
+    plain = _ask(client, tenant, minutes=5)
+    assert plain["pack_id"] is plain["price_minor"] is plain["currency"] is None
+
+
+def test_manual_grant_is_idempotent(client, tenant):
+    url = f"/admin/tenants/{tenant['id']}/grants"
+    body = {"minutes": 30, "reason": "goodwill", "idempotency_key": "g-1", "decided_by": "u-1"}
+    first = client.post(url, json=body, headers=ADMIN)
+    again = client.post(url, json=body, headers=ADMIN)
+    assert first.status_code == 201 and again.status_code == 200 and again.json() == first.json()
+    assert first.json()["ms"] == 30 * MIN and first.json()["cycle_start"] == _cycle(client, tenant)
+    assert _limit(client, tenant) == 130 * MIN
+    assert client.post(url, json={**body, "minutes": 31}, headers=ADMIN).status_code == 409
+    moved = {**body, "idempotency_key": "g-2", "expected_cycle_start": "2000-01-01"}
+    assert client.post(url, json=moved, headers=ADMIN).status_code == 409
+    assert client.post(url, json={**body, "minutes": 1.0}, headers=ADMIN).status_code == 422
+    assert _limit(client, tenant) == 130 * MIN
+
+
+def test_usage_report(client, tenant, db):
+    client.put(f"/admin/tenants/{tenant['id']}/packs", json={"version": 0, "packs": PACKS}, headers=ADMIN)
+    rid = _ask(client, tenant, pack_id="small")["id"]
+    client.post(f"/admin/extra-requests/{rid}/approve", headers=ADMIN)
+    _ask(client, tenant, pack_id="big")  # still pending: not counted
+    grant = {"minutes": 3, "reason": "r", "idempotency_key": "g"}
+    client.post(f"/admin/tenants/{tenant['id']}/grants", json=grant, headers=ADMIN)
+    for key in ("a", "b"):
+        ledger.charge(db, uuid.UUID(tenant["id"]), "s1", key, 7000, ledger.Measurements("stub", 0, 0, 0, 40, 500))
+    # A later plan change must not rewrite the pool the usage was charged under.
+    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 999}, headers=ADMIN)
+
+    start = _cycle(client, tenant)
+    period = {"from": start, "to": start}
+    report = client.get("/admin/reports/usage", params=period, headers=ADMIN).json()
+    amounts = {
+        "attempts": 2,
+        "billed_ms": 14000,
+        "extra_ms": 100 * MIN,
+        "grant_ms": 3 * MIN,
+        "cost_micro_usd": 80,
+        "storage_bytes": 1000,
+        "pack_amount_minor": 700,
+        "currency": "USD",
+    }
+    assert report["rows"] == [
+        {"tenant_id": tenant["id"], "slug": "acme", "cycle_start": start, "pool_ms": 100 * MIN, **amounts}
+    ]
+    assert report["totals"] == amounts and report["from"] == report["to"] == start
+
+    later = (ledger.date.fromisoformat(start) + timedelta(days=1)).isoformat()
+    none = client.get("/admin/reports/usage", params={"from": later, "to": later}, headers=ADMIN).json()
+    assert none["rows"] == [] and none["totals"]["attempts"] == 0
+    other = client.get("/admin/reports/usage", params={**period, "tenant_id": str(uuid.uuid4())}, headers=ADMIN)
+    assert other.json()["rows"] == []
+    for bad in ({"from": later, "to": start}, {"from": "2000-01-01", "to": start}, {"from": start}):
+        assert client.get("/admin/reports/usage", params=bad, headers=ADMIN).status_code == 422
+
+
+def test_a_decided_request_cannot_be_flipped_either_way(client, tenant):
+    approved = _ask(client, tenant, minutes=10)["id"]
+    rejected = _ask(client, tenant, minutes=20)["id"]
+    assert client.post(f"/admin/extra-requests/{approved}/approve", headers=ADMIN).status_code == 200
+    assert client.post(f"/admin/extra-requests/{rejected}/reject", headers=ADMIN).status_code == 200
+    r = client.post(f"/admin/extra-requests/{approved}/reject", headers=ADMIN)
+    assert r.status_code == 409 and r.json()["detail"] == "already approved"
+    r = client.post(f"/admin/extra-requests/{rejected}/approve", headers=ADMIN)
+    assert r.status_code == 409 and r.json()["detail"] == "already rejected"
+    assert _limit(client, tenant) == 110 * MIN  # only the approved 10 minutes were added

@@ -3,6 +3,7 @@
 import enum
 import uuid
 from datetime import date, datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -15,9 +16,11 @@ from sqlalchemy import (
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     func,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from speaking_reviewer.db import Base
@@ -120,3 +123,43 @@ class UsageEntry(Base):
     cost_micro_usd: Mapped[int] = mapped_column(BigInteger, default=0)
     storage_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AssessmentStatus(enum.StrEnum):
+    QUEUED = "queued"  # waiting (also: waiting for a retry after a provider problem)
+    PROCESSING = "processing"
+    DONE = "done"
+    FAILED = "failed"  # gave up after the retries; never charged
+
+
+class Assessment(Base):
+    """One speaking attempt and its job state. The queue is this table (claimed with FOR UPDATE SKIP LOCKED)."""
+
+    __tablename__ = "assessments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "attempt_id"),  # the LMS attempt id: submitting twice never creates two jobs
+        Index("ix_assessment_queue", "status", "next_run_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    student_ref: Mapped[str] = mapped_column(String(128))
+    attempt_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[AssessmentStatus] = mapped_column(
+        Enum(AssessmentStatus, native_enum=False), default=AssessmentStatus.QUEUED
+    )
+    reference_text: Mapped[str] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(String(16), default="en-US")
+    criteria: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # Recording metadata (the file itself lives in audio storage under audio_path).
+    audio_path: Mapped[str] = mapped_column(String(300))
+    audio_bytes: Mapped[int] = mapped_column(BigInteger)
+    audio_sha256: Mapped[str] = mapped_column(String(64))
+    content_type: Mapped[str] = mapped_column(String(100), default="")
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

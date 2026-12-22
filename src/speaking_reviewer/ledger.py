@@ -14,7 +14,19 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from speaking_reviewer.cycle import cycle_start
-from speaking_reviewer.models import ExtraRequest, ExtraStatus, StudentLimit, Tenant, TenantStatus, UsageEntry
+from speaking_reviewer.models import (
+    Assessment,
+    AssessmentStatus,
+    ExtraRequest,
+    ExtraStatus,
+    StudentLimit,
+    Tenant,
+    TenantStatus,
+    UsageEntry,
+)
+
+# An attempt still in the queue has no measured duration yet, so preflight reserves the longest recording for it.
+RESERVED_MS_PER_JOB = 30_000
 
 
 class QuotaError(Exception):
@@ -88,14 +100,30 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
     return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used)
 
 
+def reserved(db: Session, tenant_id: uuid.UUID, student_ref: str) -> tuple[int, int]:
+    """Milliseconds held by queued/processing attempts: (whole tenant, this student)."""
+    total, student = db.execute(
+        select(func.count(), func.count().filter(Assessment.student_ref == student_ref)).where(
+            Assessment.tenant_id == tenant_id,
+            Assessment.status.in_((AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING)),
+        )
+    ).one()
+    return total * RESERVED_MS_PER_JOB, student * RESERVED_MS_PER_JOB
+
+
 def check(db: Session, tenant: Tenant, student_ref: str, requested_ms: int, today: date | None = None) -> Standing:
-    """Raise if the attempt would not fit. Used before the provider call (preflight) only."""
+    """Raise if the attempt would not fit. Used before the provider call (preflight) only.
+
+    In-flight attempts count as used, so a burst cannot all pass. The caller must hold the tenant row lock until the new
+    job is committed, or concurrent submissions do not see each other.
+    """
     if tenant.status != TenantStatus.ACTIVE:
         raise TenantSuspended
     st = standing(db, tenant, student_ref, today)
-    if st.tenant_used_ms + requested_ms > st.tenant_limit_ms:
+    tenant_reserved, student_reserved = reserved(db, tenant.id, student_ref)
+    if st.tenant_used_ms + tenant_reserved + requested_ms > st.tenant_limit_ms:
         raise TenantQuotaExceeded
-    if st.student_remaining_ms is not None and requested_ms > st.student_remaining_ms:
+    if st.student_remaining_ms is not None and student_reserved + requested_ms > st.student_remaining_ms:
         raise StudentQuotaExceeded
     return st
 

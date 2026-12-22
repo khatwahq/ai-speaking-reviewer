@@ -19,6 +19,7 @@ from speaking_reviewer.models import (
     AssessmentStatus,
     ExtraRequest,
     ExtraStatus,
+    MinuteGrant,
     StudentExtra,
     StudentLimit,
     Tenant,
@@ -79,6 +80,11 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
             ExtraRequest.cycle_start == start,
         )
     )
+    granted = db.scalar(
+        select(func.coalesce(func.sum(MinuteGrant.ms), 0)).where(
+            MinuteGrant.tenant_id == tenant.id, MinuteGrant.cycle_start == start
+        )
+    )
     used = db.scalar(
         select(func.coalesce(func.sum(UsageEntry.billed_ms), 0)).where(
             UsageEntry.tenant_id == tenant.id, UsageEntry.cycle_start == start
@@ -107,7 +113,7 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
                 UsageEntry.student_ref == student_ref,
             )
         )
-    return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used, s_extra)
+    return Standing(start, tenant.pool_ms + extra + granted, used, s_limit, s_used, s_extra)
 
 
 def student_standings(
@@ -233,6 +239,7 @@ def charge(
         cycle_start=st.cycle_start,
         billed_ms=billed_ms,
         over_limit=over,
+        pool_ms=tenant.pool_ms,
         provider=m.provider,
         deepseek_tokens_cached=m.deepseek_tokens_cached,
         deepseek_tokens_uncached=m.deepseek_tokens_uncached,

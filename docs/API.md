@@ -64,9 +64,31 @@ above zero. An accepted attempt is always finished and charged, even if it ends 
 | `PUT /v1/default-student-limit` | `{minutes}` (1 or more) | same; applies to students with no allowance of their own |
 | `PUT /v1/students/{ref}/limit` | `{minutes}` (1 or more) | standing; the student's own monthly allowance, kept across cycles |
 | `PUT /v1/students/{ref}/extra-minutes` | `{minutes}` (0 removes) | standing; extra for the current cycle only. Sets the total, so repeating it adds nothing |
-| `POST /v1/extra-requests` | `{minutes, note}` | 201, a `pending` request for more pool minutes |
-| `GET /v1/extra-requests` | | your requests and their status |
+| `GET /v1/packs` | | `{version, currency, packs:[{id, minutes, price_minor}]}`: the extra-minute packs Khatwa offers this tenant, with prices in minor units (cents) of `currency` (USD). Empty `packs` until the Control Plane sets them |
+| `POST /v1/extra-requests` | `{pack_id, note}` or `{minutes, note}`; optional header `Idempotency-Key` | 201, a `pending` request for more pool minutes. With `pack_id` the minutes and the price come from the tenant's pack (`422` for an unknown pack, or `minutes` that does not match it); the price is stored on the request. Nothing is charged automatically: Khatwa approves and invoices outside this service |
+| `GET /v1/extra-requests` | | your requests and their status (`pending`, `approved`, `rejected`) |
+
+**Idempotency-Key** (extra requests): send the same key and the same body again (a double click, a retry after a
+timeout) and you get the original request back, not a second one. The same key with a different body is `409`
+(`idempotency key reused with a different request`). Keys are per tenant, 1-128 characters.
 
 Standing: `{cycle_start, tenant_limit_ms, tenant_used_ms, tenant_remaining_ms, student_limit_ms, student_used_ms,
 student_remaining_ms, student_extra_ms}` (the student fields are `null` on `GET /v1/quota`). `student_limit_ms` already
 includes `student_extra_ms`.
+
+## Control Plane (admin API, header `X-Admin-Key`)
+Not for the LMS. The Control Plane manages tenants, prices and approvals; the service stays the source of truth for
+quotas and usage.
+
+| Call | Body / query | Answer |
+| --- | --- | --- |
+| `POST/GET /admin/tenants`, `GET/PATCH /admin/tenants/{id}` | name, status (`active`/`suspended`), `cycle_day` 1-31, `pool_minutes`, `default_student_minutes` | the tenant |
+| `POST/GET /admin/tenants/{id}/keys`, `DELETE .../keys/{key_id}` | | API keys; the plain key is shown once, only its hash is stored |
+| `GET /admin/tenants/{id}/standing`, `GET /admin/tenants/{id}/usage` | | pool standing; this cycle's attempts, billed ms, DeepSeek tokens, cost, storage |
+| `GET /admin/tenants/{id}/packs` | | `{version, currency, packs}` |
+| `PUT /admin/tenants/{id}/packs` | `{version, currency, packs:[{id, minutes, price_minor}]}` (max 20, unique ids) | the new list. `version` is the version being replaced (0 for the first write); a stale one is `409` (`stale version: current is N`), so two admins cannot overwrite each other |
+| `GET /admin/extra-requests` | `status`, `tenant_id`, `limit` (1-200), `cursor` | oldest first; with `limit` or `cursor` one page and an `X-Next-Cursor` header while more follow |
+| `GET /admin/extra-requests/{id}` | | one request, with `decided_by` |
+| `POST /admin/extra-requests/{id}/approve` and `/reject` | optional `{decided_by, expected_cycle_start}` | the decided request. Repeating the same decision answers with the unchanged record; the opposite decision on a decided request is `409` (`already approved` / `already rejected`). Approval counts for the tenant's current cycle only (no rollover); `expected_cycle_start` makes it `409` if the cycle moved on |
+| `POST /admin/tenants/{id}/grants` | `{minutes, reason, idempotency_key, decided_by?, expected_cycle_start?}` | 201 (200 on a repeat): free minutes added to the current cycle without a request. The same `idempotency_key` with a different body is `409` |
+| `GET /admin/reports/usage?from=&to=&tenant_id=` | dates (max 400 days) | one row per tenant and cycle starting in the range (attempts, billed ms, pool, added minutes, tokens, cost), plus totals |

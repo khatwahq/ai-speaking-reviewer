@@ -6,7 +6,7 @@ the same attempt reuses its key, so nothing is charged twice. Limits are hard fo
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 
 from sqlalchemy import func, select
@@ -19,6 +19,7 @@ from speaking_reviewer.models import (
     AssessmentStatus,
     ExtraRequest,
     ExtraStatus,
+    StudentExtra,
     StudentLimit,
     Tenant,
     TenantStatus,
@@ -52,6 +53,7 @@ class Standing:
     tenant_used_ms: int
     student_limit_ms: int | None = None
     student_used_ms: int | None = None
+    student_extra_ms: int | None = None  # already included in student_limit_ms
 
     @property
     def tenant_remaining_ms(self) -> int:
@@ -82,14 +84,22 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
             UsageEntry.tenant_id == tenant.id, UsageEntry.cycle_start == start
         )
     )
-    s_limit = s_used = None
+    s_limit = s_used = s_extra = None
     if student_ref is not None:
         override = db.scalar(
             select(StudentLimit.limit_ms).where(
                 StudentLimit.tenant_id == tenant.id, StudentLimit.student_ref == student_ref
             )
         )
-        s_limit = override if override is not None else tenant.default_student_ms
+        s_extra = db.scalar(
+            select(StudentExtra.extra_ms).where(
+                StudentExtra.tenant_id == tenant.id,
+                StudentExtra.student_ref == student_ref,
+                StudentExtra.cycle_start == start,
+            )
+        )
+        s_extra = s_extra or 0
+        s_limit = (override if override is not None else tenant.default_student_ms) + s_extra
         s_used = db.scalar(
             select(func.coalesce(func.sum(UsageEntry.billed_ms), 0)).where(
                 UsageEntry.tenant_id == tenant.id,
@@ -97,7 +107,51 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
                 UsageEntry.student_ref == student_ref,
             )
         )
-    return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used)
+    return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used, s_extra)
+
+
+def student_standings(
+    db: Session, tenant: Tenant, student_refs: list[str], today: date | None = None
+) -> tuple[Standing, dict[str, Standing]]:
+    """The tenant's standing plus each student's, with a fixed number of queries however many students."""
+    whole = standing(db, tenant, today=today)
+    overrides = dict(
+        db.execute(
+            select(StudentLimit.student_ref, StudentLimit.limit_ms).where(
+                StudentLimit.tenant_id == tenant.id, StudentLimit.student_ref.in_(student_refs)
+            )
+        ).all()
+    )
+    extras = dict(
+        db.execute(
+            select(StudentExtra.student_ref, StudentExtra.extra_ms).where(
+                StudentExtra.tenant_id == tenant.id,
+                StudentExtra.cycle_start == whole.cycle_start,
+                StudentExtra.student_ref.in_(student_refs),
+            )
+        ).all()
+    )
+    used = dict(
+        db.execute(
+            select(UsageEntry.student_ref, func.sum(UsageEntry.billed_ms))
+            .where(
+                UsageEntry.tenant_id == tenant.id,
+                UsageEntry.cycle_start == whole.cycle_start,
+                UsageEntry.student_ref.in_(student_refs),
+            )
+            .group_by(UsageEntry.student_ref)
+        ).all()
+    )
+    students = {
+        ref: replace(
+            whole,
+            student_limit_ms=overrides.get(ref, tenant.default_student_ms) + extras.get(ref, 0),
+            student_used_ms=int(used.get(ref, 0)),
+            student_extra_ms=extras.get(ref, 0),
+        )
+        for ref in student_refs
+    }
+    return whole, students
 
 
 def reserved(db: Session, tenant_id: uuid.UUID, student_ref: str) -> tuple[int, int]:

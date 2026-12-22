@@ -21,8 +21,8 @@ the panel host and from client servers.
   error names the setting, never a value). `api` and `worker` have container healthchecks (`/healthz`; the worker
   touches a heartbeat file every few seconds), and `docker compose ps` shows `unhealthy` for a stuck one. The worker has a
   60 s stop grace period so a job in hand finishes on `docker compose stop`.
-- A provider key problem does not fail students' attempts: jobs wait and retry every 5 minutes (log line
-  `CRITICAL OPS_ALERT azure speech auth failed: HTTP 401, region ...`). Fix the key in `.env` and restart the worker.
+- A provider key problem does not fail students' attempts: jobs wait and retry every 5 minutes (find it with `docker compose logs worker | grep OPS_ALERT`: `CRITICAL OPS_ALERT azure speech auth failed: HTTP 401, region ...`).
+  Fix the key in `.env` and restart the worker.
 - Scale throughput with `docker compose ... up -d --scale worker=N` (SKIP LOCKED keeps workers apart).
 - Back up `pgdata` (the ledger is the billing record) and the `audio` volume; test a restore before launch.
 - Changing `AISR_KEY_PEPPER` invalidates all tenant API keys. Rotate an API key by creating a new one, switching the LMS,

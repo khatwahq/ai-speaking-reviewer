@@ -1,11 +1,10 @@
 import json
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from speaking_reviewer import ledger
@@ -18,30 +17,33 @@ from speaking_reviewer.storage import get_storage
 router = APIRouter(prefix="/v1", tags=["assessments"])
 
 Ref = Annotated[str, Form(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")]
-ALLOWED_EXT = {"audio/wav": "wav", "audio/x-wav": "wav", "audio/wave": "wav", "audio/webm": "webm", "audio/ogg": "ogg"}
+WAV_TYPES = {"audio/wav", "audio/x-wav", "audio/wave"}  # nothing else until the service can transcode
 
 
 class AssessmentOut(BaseModel):
     id: uuid.UUID
     attempt_id: str
-    status: AssessmentStatus
+    status: Literal["queued", "under_review", "done", "failed"]
     result: dict | None = None
     error: str = ""
 
 
 def _out(a: Assessment) -> AssessmentOut:
-    # A job still being retried is just "under review" to the caller; the error text only shows once it gave up.
+    # Once a run has started, an unfinished job is "under review" to the caller; errors only show once it gave up.
+    status = a.status.value
+    if a.runs and a.status in (AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING):
+        status = "under_review"
     return AssessmentOut(
         id=a.id,
         attempt_id=a.attempt_id,
-        status=a.status,
+        status=status,
         result=a.result,
         error=a.error if a.status == AssessmentStatus.FAILED else "",
     )
 
 
 @router.post("/assessments", response_model=AssessmentOut, status_code=202)
-async def submit(
+def submit(  # sync: it may wait on the tenant row lock, which must not block the event loop
     audio: Annotated[UploadFile, File()],
     student_ref: Ref,
     attempt_id: Ref,
@@ -51,9 +53,8 @@ async def submit(
     tenant: Tenant = Depends(current_tenant),
     db: Session = Depends(get_session),
 ):
-    existing = db.scalar(
-        select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
-    )
+    same_attempt = select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
+    existing = db.scalar(same_attempt)
     if existing is not None:  # the LMS retried the same attempt: same job, nothing stored or charged again
         return _out(existing)
     try:
@@ -62,21 +63,26 @@ async def submit(
         raise HTTPException(422, "criteria must be JSON") from None
     if not isinstance(parsed, dict):
         raise HTTPException(422, "criteria must be a JSON object")
-    ext = ALLOWED_EXT.get((audio.content_type or "").lower())
-    if ext is None:
-        raise HTTPException(415, "unsupported audio type")
-    data = await audio.read(get_settings().max_upload_bytes + 1)
+    if (audio.content_type or "").lower() not in WAV_TYPES:
+        raise HTTPException(415, "unsupported audio type: send WAV")
+    data = audio.file.read(get_settings().max_upload_bytes + 1)
     if not data:
         raise HTTPException(422, "empty audio")
     if len(data) > get_settings().max_upload_bytes:
         raise HTTPException(413, "audio too large")
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise HTTPException(415, "unsupported audio type: send WAV")
+    # One submission per tenant at a time from here to the commit, so each preflight sees the jobs accepted before it.
+    db.refresh(tenant, with_for_update=True)
+    existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited
+    if existing is not None:
+        return _out(existing)
     try:  # preflight: a NEW attempt needs time left. (Already-assessed attempts are never refused later.)
         ledger.check(db, tenant, student_ref, 1)
     except ledger.QuotaError as exc:
         raise HTTPException(429, exc.code) from None
     assessment_id = uuid.uuid4()
-    storage = get_storage()
-    path, digest = storage.save(tenant.id, assessment_id, data, ext)
+    path, digest = get_storage().save(tenant.id, assessment_id, data, "wav")
     job = Assessment(
         id=assessment_id,
         tenant_id=tenant.id,
@@ -91,17 +97,7 @@ async def submit(
         content_type=audio.content_type or "",
     )
     db.add(job)
-    try:
-        db.commit()
-    except IntegrityError:  # two submissions of one attempt raced: keep the winner, drop our file
-        db.rollback()
-        storage.delete(path)
-        winner = db.scalar(
-            select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
-        )
-        if winner is None:  # pragma: no cover
-            raise
-        return _out(winner)
+    db.commit()
     return _out(job)
 
 

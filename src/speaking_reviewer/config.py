@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     admin_key: str = ""
     key_pepper: str = ""
     audio_dir: str = "./data/audio"
-    max_upload_bytes: int = 8 * 1024 * 1024
+    max_upload_bytes: int = 2 * 1024 * 1024  # 30 s of 16 kHz mono PCM16 is about 1 MB
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60

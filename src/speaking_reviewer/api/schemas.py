@@ -62,6 +62,32 @@ class StandingOut(BaseModel):
     student_limit_ms: int | None = None
     student_used_ms: int | None = None
     student_remaining_ms: int | None = None
+    student_extra_ms: int | None = None  # extra minutes of this cycle, already inside student_limit_ms
+
+
+class StudentStandingOut(BaseModel):
+    student_ref: str
+    student_limit_ms: int
+    student_used_ms: int
+    student_remaining_ms: int
+    student_extra_ms: int
+
+
+class StudentsStandingOut(BaseModel):
+    cycle_start: date
+    tenant_limit_ms: int
+    tenant_used_ms: int
+    tenant_remaining_ms: int
+    results: list[StudentStandingOut]
+
+
+class DefaultStudentLimitOut(BaseModel):
+    minutes: int
+    default_student_ms: int
+
+
+class StudentExtraIn(BaseModel):
+    minutes: int = Field(ge=0, le=MAX_MINUTES)
 
 
 class StudentLimitIn(BaseModel):

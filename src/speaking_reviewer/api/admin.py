@@ -185,4 +185,5 @@ def _standing_out(st: ledger.Standing) -> schemas.StandingOut:
         student_limit_ms=st.student_limit_ms,
         student_used_ms=st.student_used_ms,
         student_remaining_ms=st.student_remaining_ms,
+        student_extra_ms=st.student_extra_ms,
     )

@@ -1,21 +1,24 @@
 """The job queue on Postgres: claim with FOR UPDATE SKIP LOCKED, retry with backoff, give up after MAX_RUNS.
 
 A worker that dies mid-job leaves status=processing; the lease expiry makes the job claimable again, until MAX_RUNS
-claims are used up (then it fails, so audio that kills its worker cannot loop). `runs` identifies the claim: an outcome
-is written only while the job is still processing under the same claim, so a late worker's result is dropped. A failed
-or retried job never touches the ledger: charging happens only after a successful assessment (see ledger.charge,
-idempotent).
+claims are used up (then it fails, so audio that kills its worker cannot loop). Claims refused by the provider for our
+own credentials (PipelineBlocked) are not counted, so a key outage fails nothing. `runs` identifies the claim: an
+outcome is written only while the job is still processing under the same claim, so a late worker's result is dropped.
+A failed or retried job never touches the ledger: the charge (idempotent, keyed by the attempt id) is committed in one
+transaction with the successful result.
 """
 
 import logging
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from speaking_reviewer import ledger
 from speaking_reviewer.models import Assessment, AssessmentStatus
 
 log = logging.getLogger(__name__)
@@ -33,7 +36,21 @@ class PipelinePermanent(Exception):
     pass
 
 
-Pipeline = Callable[[Assessment], dict[str, Any]]
+class PipelineBlocked(PipelineTransient):
+    """Our own fault (rejected provider key): retry until operations fixes it, without using up MAX_RUNS."""
+
+
+BLOCKED_DELAY = timedelta(minutes=5)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    result: dict[str, Any]
+    billed_ms: int
+    measurements: ledger.Measurements
+
+
+Pipeline = Callable[[Assessment], Outcome]
 
 
 def _now() -> datetime:
@@ -59,7 +76,9 @@ def claim_next(db: Session, now: datetime | None = None) -> Assessment | None:
         if job is None:
             db.rollback()
             return None
-        if job.runs >= MAX_RUNS:  # its worker died on the last allowed run: give up and look at the next job
+        if (
+            job.runs - job.free_runs >= MAX_RUNS
+        ):  # its worker died on the last allowed run: give up and look at the next job
             job.status = AssessmentStatus.FAILED
             job.error = "worker lease expired on the last run"
             job.locked_at = None
@@ -78,23 +97,33 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
     job = claim_next(db, now)
     if job is None:
         return False
-    job_id, claimed = job.id, job.runs
-    now = now or _now()
+    job_id, claimed, counted = job.id, job.runs, job.runs - job.free_runs
     try:
-        result = pipeline(job)
+        outcome = pipeline(job)
+    except PipelineBlocked as exc:
+        _finalize(
+            db,
+            job_id,
+            claimed,
+            status=AssessmentStatus.QUEUED,
+            error=str(exc)[:500],
+            free_runs=Assessment.free_runs + 1,
+            next_run_at=(now or _now()) + BLOCKED_DELAY,
+        )
     except PipelineTransient as exc:
-        _retry(db, job_id, claimed, str(exc), now)
+        _retry(db, job_id, claimed, counted, str(exc), now or _now())
     except PipelinePermanent as exc:
-        _fail(db, job_id, claimed, str(exc), now)
+        _fail(db, job_id, claimed, str(exc), now or _now())
     except Exception as exc:  # unknown bug: treat as transient so a fix can still rescue the job, bounded by MAX_RUNS
-        _retry(db, job_id, claimed, f"{type(exc).__name__}", now)
+        log.exception("assessment %s: unexpected error", job_id)
+        _retry(db, job_id, claimed, counted, f"{type(exc).__name__}", now or _now())
     else:
-        _finalize(db, job_id, claimed, status=AssessmentStatus.DONE, result=result, error="", completed_at=now)
+        _complete(db, job, claimed, outcome, now or _now())
     return True
 
 
-def _finalize(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> None:
-    """Write the outcome of claim number `claimed`; dropped if the job was reclaimed or closed in the meantime."""
+def _write(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> bool:
+    """Update the job under claim number `claimed` (not committed); False if it was reclaimed or closed meanwhile."""
     done = db.execute(
         update(Assessment)
         .where(
@@ -104,13 +133,34 @@ def _finalize(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> No
         )
         .values(locked_at=None, **values)
     )
-    db.commit()
     if done.rowcount == 0:
         log.warning("assessment %s: dropped the outcome of stale run %s", job_id, claimed)
+    return done.rowcount > 0
 
 
-def _retry(db: Session, job_id: uuid.UUID, claimed: int, error: str, now: datetime) -> None:
-    if claimed >= MAX_RUNS:
+def _finalize(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> None:
+    _write(db, job_id, claimed, **values)
+    db.commit()
+
+
+def _complete(db: Session, job: Assessment, claimed: int, outcome: Outcome, now: datetime) -> None:
+    """Store the result and charge the attempt in one transaction: never one without the other."""
+    if _write(db, job.id, claimed, status=AssessmentStatus.DONE, result=outcome.result, error="", completed_at=now):
+        ledger.charge(
+            db,
+            job.tenant_id,
+            job.student_ref,
+            job.attempt_id,
+            outcome.billed_ms,
+            outcome.measurements,
+            today=now.date(),
+            commit=False,
+        )
+    db.commit()
+
+
+def _retry(db: Session, job_id: uuid.UUID, claimed: int, counted: int, error: str, now: datetime) -> None:
+    if counted >= MAX_RUNS:
         _fail(db, job_id, claimed, error, now)
         return
     _finalize(
@@ -119,7 +169,7 @@ def _retry(db: Session, job_id: uuid.UUID, claimed: int, error: str, now: dateti
         claimed,
         status=AssessmentStatus.QUEUED,
         error=error[:500],
-        next_run_at=now + BACKOFF[min(claimed - 1, len(BACKOFF) - 1)],
+        next_run_at=now + BACKOFF[min(counted - 1, len(BACKOFF) - 1)],
     )
 
 

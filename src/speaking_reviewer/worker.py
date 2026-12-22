@@ -1,0 +1,48 @@
+"""Worker process: `python -m speaking_reviewer.worker`. Run as many as needed; the queue hands each job to one."""
+
+import logging
+import signal
+import threading
+
+from speaking_reviewer import jobs
+from speaking_reviewer.db import get_session
+from speaking_reviewer.pipeline import AssessmentPipeline
+from speaking_reviewer.providers import get_provider
+from speaking_reviewer.storage import get_storage
+
+log = logging.getLogger("speaking_reviewer.worker")
+
+IDLE_SECONDS = 1.0
+ERROR_SECONDS = 5.0
+
+
+def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
+    """Process jobs until `stop` is set; the job in hand is always finished first."""
+    while not stop.is_set():
+        sessions = get_session()
+        try:
+            busy = jobs.run_once(next(sessions), pipeline)
+        except Exception:  # database down and the like: the lease returns an interrupted job to the queue
+            log.exception("worker: job loop failed")
+            stop.wait(ERROR_SECONDS)
+            continue
+        finally:
+            sessions.close()
+        if not busy:
+            stop.wait(IDLE_SECONDS)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    # Built once, so a missing provider setting stops the worker here instead of failing every queued attempt.
+    pipeline = AssessmentPipeline(get_provider(), get_storage())
+    stop = threading.Event()
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda *_: stop.set())
+    log.info("worker started (provider %s)", pipeline.provider.name)
+    run(pipeline, stop)
+    log.info("worker stopped")
+
+
+if __name__ == "__main__":
+    main()

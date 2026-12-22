@@ -81,6 +81,22 @@ class StudentLimit(Base):
     limit_ms: Mapped[int] = mapped_column(BigInteger)
 
 
+class StudentExtra(Base):
+    """Extra minutes the teacher gives one student, for one billing cycle only. Never adds to the tenant pool."""
+
+    __tablename__ = "student_extras"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "student_ref", "cycle_start"),
+        CheckConstraint("extra_ms >= 0", name="ck_student_extra_not_negative"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    student_ref: Mapped[str] = mapped_column(String(128))
+    cycle_start: Mapped[date] = mapped_column(Date)
+    extra_ms: Mapped[int] = mapped_column(BigInteger)
+
+
 class ExtraRequest(Base):
     """A tenant asks for more minutes this cycle. Stays pending until the Control Plane approves it."""
 
@@ -156,7 +172,9 @@ class Assessment(Base):
     audio_bytes: Mapped[int] = mapped_column(BigInteger)
     audio_sha256: Mapped[str] = mapped_column(String(64))
     content_type: Mapped[str] = mapped_column(String(100), default="")
-    runs: Mapped[int] = mapped_column(Integer, default=0)
+    runs: Mapped[int] = mapped_column(Integer, default=0)  # claims so far; only ever grows (it identifies the claim)
+    # Claims that ended because the provider refused our credentials: they do not count towards MAX_RUNS.
+    free_runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

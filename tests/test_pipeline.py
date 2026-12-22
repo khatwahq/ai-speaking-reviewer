@@ -135,18 +135,36 @@ def test_provider_errors_map_to_retry_or_fail_without_a_charge(client, tenant, d
     assert db.scalars(select(UsageEntry)).all() == []
 
 
-def test_a_failed_charge_leaves_no_result(client, tenant, db, monkeypatch):
+def test_a_failed_charge_is_retried_at_once_and_leaves_no_result(client, tenant, db, monkeypatch):
     submit(client, tenant)
 
     def broken(*args, **kwargs):
         raise RuntimeError("ledger down")
 
     monkeypatch.setattr(jobs.ledger, "charge", broken)
-    with pytest.raises(RuntimeError):
-        jobs.run_once(db, AssessmentPipeline(FakeProvider(), get_storage(), FakeFeedback()))
-    db.rollback()
+    pipeline = AssessmentPipeline(FakeProvider(), get_storage(), FakeFeedback())
+    now = datetime.now(UTC)
+    assert jobs.run_once(db, pipeline, now)  # no exception, no job left "processing" until the lease runs out
     job = db.scalars(select(Assessment).execution_options(populate_existing=True)).one()
-    assert job.status == AssessmentStatus.PROCESSING and job.result is None  # the lease returns it to the queue
+    assert job.status == AssessmentStatus.QUEUED and job.result is None and job.next_run_at > now
+    assert job.error == "RuntimeError while charging" and job.locked_at is None
+    assert db.scalars(select(UsageEntry)).all() == []
+    for _ in range(jobs.MAX_RUNS):  # bounded: a ledger that stays broken ends in "failed", not an endless loop
+        now += timedelta(hours=1)
+        jobs.run_once(db, pipeline, now)
+    job = db.scalars(select(Assessment).execution_options(populate_existing=True)).one()
+    assert job.status == AssessmentStatus.FAILED and db.scalars(select(UsageEntry)).all() == []
+    monkeypatch.undo()
+
+
+def test_over_long_recording_is_refused_with_413_before_it_holds_quota(client, tenant, db):
+    too_long = make_wav(lead_ms=0, tone_ms=33000, trail_ms=0)  # over 30 s + 2 s tolerance
+    r = submit(client, tenant, audio=too_long)
+    assert r.status_code == 413 and "32 s" in r.json()["detail"]
+    assert db.scalars(select(Assessment)).all() == []
+    assert (
+        submit(client, tenant, audio=make_wav(lead_ms=0, tone_ms=31000, trail_ms=0)).status_code == 202
+    )  # within tolerance
 
 
 def test_a_stale_run_is_not_charged(client, tenant, db):

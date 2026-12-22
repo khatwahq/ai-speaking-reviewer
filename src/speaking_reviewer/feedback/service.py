@@ -1,4 +1,6 @@
 import logging
+import re
+from dataclasses import replace
 from typing import Protocol
 
 from ..config import get_settings
@@ -15,15 +17,26 @@ class FeedbackClient(Protocol):
 
 
 def is_mostly_arabic(text: str) -> bool:
-    letters = [c for c in text if c.isalpha()]
+    """English words quoted as «word» are expected in the feedback and do not count against it."""
+    letters = [c for c in re.sub(r"«[^«»]{1,30}»", " ", text) if c.isalpha()]
     if not letters:
         return False
     arabic = sum(1 for c in letters if "\u0600" <= c <= "\u06ff")
     return arabic / len(letters) >= 0.6
 
 
+LAST_RESORT = "أحسنت! كمّل تدريب وهتتحسن أكتر."
+
+
+def _template_text(data: FeedbackInput) -> str:
+    try:
+        return render_template(data)
+    except Exception:
+        return LAST_RESORT
+
+
 def _template(data: FeedbackInput) -> FeedbackResult:
-    return FeedbackResult(render_template(data), "template", 0, 0, 0, 0)
+    return FeedbackResult(_template_text(data), "template")
 
 
 def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None) -> FeedbackResult:
@@ -37,11 +50,9 @@ def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None)
         text = result.text.strip()
         if not text or len(text) > MAX_CHARS or not is_mostly_arabic(text):
             log.warning("feedback: unusable model output, using template")
-            return _template(data)
+            # The call was paid for: keep its token and cost fields for metering.
+            return replace(result, text=_template_text(data), source="template")
         return result
     except Exception as exc:
         log.warning("feedback: falling back to template (%s)", type(exc).__name__)
-        try:
-            return _template(data)
-        except Exception:
-            return FeedbackResult("أحسنت! كمّل تدريب وهتتحسن أكتر.", "template")
+        return _template(data)

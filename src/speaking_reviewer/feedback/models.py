@@ -1,4 +1,4 @@
-"""Feedback data types. They carry no personal data (no names, no ids) by construction."""
+"""Feedback data types. No name or id fields; the transcript stays inside the service (see build_user_message)."""
 
 from dataclasses import dataclass, field
 from typing import Literal

@@ -111,10 +111,10 @@ class AzurePronunciationProvider:
         pa = best.get("PronunciationAssessment") or best  # scores sit at NBest level in some API versions
         words = []
         for w in best.get("Words", []):
-            wpa = w.get("PronunciationAssessment") or {}
+            wpa = w.get("PronunciationAssessment") or w  # flat in the REST API, nested in the SDK's JSON
             phonemes = tuple(
                 PhonemeResult(
-                    p.get("Phoneme", ""), float((p.get("PronunciationAssessment") or {}).get("AccuracyScore", 0))
+                    p.get("Phoneme", ""), float((p.get("PronunciationAssessment") or p).get("AccuracyScore", 0))
                 )
                 for p in w.get("Phonemes", [])
             )
@@ -130,6 +130,7 @@ class AzurePronunciationProvider:
             accuracy=float(pa.get("AccuracyScore", 0)),
             fluency=float(pa.get("FluencyScore", 0)),
             completeness=float(pa.get("CompletenessScore", 0)),
+            overall=None if pa.get("PronScore") is None else float(pa["PronScore"]),
             transcript=best.get("Display") or data.get("DisplayText", ""),
             words=tuple(words),
             audio_ms=audio_ms,

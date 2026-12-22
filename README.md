@@ -15,6 +15,11 @@ Config comes from `AISR_*` env vars (see `.env.example`). No secrets in the repo
 The service refuses request bodies over `AISR_MAX_UPLOAD_BYTES` (2 MiB) plus 64 KiB of form data. Set the same limit on the
 reverse proxy in front of it (nginx: `client_max_body_size 2200k;`) so oversized uploads stop there.
 
+## Worker
+`python -m speaking_reviewer.worker` processes the queue (API and worker need the same database and `AISR_AUDIO_DIR`).
+Run one or more. SIGTERM lets the job in hand finish. It refuses to start without the provider settings; a rejected
+provider key retries every 5 minutes without failing jobs.
+
 ## Audio
 Assessment input is WAV PCM16, 16 kHz, mono (plain or WAVE_FORMAT_EXTENSIBLE header); clients must record or convert
 to that. Silence is trimmed before the provider call and the trimmed length is what gets billed.

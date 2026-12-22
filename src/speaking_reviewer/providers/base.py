@@ -49,6 +49,7 @@ class AssessmentResult:
     audio_ms: int
     provider: str
     raw_cost_micro_usd: int
+    overall: float | None = None  # the provider's own overall score, when it has one
     prosody: float | None = None  # absent in V1
     extra: dict = field(default_factory=dict)
 

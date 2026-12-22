@@ -146,10 +146,12 @@ def charge(
     billed_ms: int,
     measurements: Measurements | None = None,
     today: date | None = None,
+    commit: bool = True,
 ) -> tuple[UsageEntry, bool]:
     """Record the charge for one assessed attempt. Returns (entry, created); created=False on a repeat key.
 
     Locks the tenant row, so concurrent charges for one tenant are serialised and the hard limit cannot be overrun.
+    With commit=False the entry is only flushed: the caller commits it with its own writes (keeping the lock).
     """
     if billed_ms <= 0:
         raise ValueError("billed_ms must be positive")
@@ -160,7 +162,8 @@ def charge(
         select(UsageEntry).where(UsageEntry.tenant_id == tenant_id, UsageEntry.idempotency_key == idempotency_key)
     )
     if existing is not None:
-        db.rollback()  # release the lock; nothing to write
+        if commit:
+            db.rollback()  # release the lock; nothing to write
         return existing, False
     # No limit check here: an attempt that passed preflight and was assessed is always recorded (the provider cost
     # is spent and the student got a result). Usage past a limit is flagged for reporting; `check` blocks the next one.
@@ -184,6 +187,9 @@ def charge(
         storage_bytes=m.storage_bytes,
     )
     db.add(entry)
+    if not commit:  # the tenant lock rules out a concurrent writer of this key
+        db.flush()
+        return entry, True
     try:
         db.commit()
     except IntegrityError:  # lost a race on the unique key: the other writer's charge stands

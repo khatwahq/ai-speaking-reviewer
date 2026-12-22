@@ -12,6 +12,7 @@ from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
+from speaking_reviewer.providers.audio import CHANNELS, SAMPLE_RATE, AudioError, decode_header
 from speaking_reviewer.storage import get_storage
 
 router = APIRouter(prefix="/v1", tags=["assessments"])
@@ -20,11 +21,29 @@ Ref = Annotated[str, Form(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:
 WAV_TYPES = {"audio/wav", "audio/x-wav", "audio/wave"}  # nothing else until the service can transcode
 
 
+class Scores(BaseModel):
+    accuracy: int  # all 0-100
+    fluency: int
+    completeness: int
+    overall: int
+
+
+class WordErrorOut(BaseModel):
+    word: str
+    type: Literal["mispronunciation", "omission", "insertion"]
+    index: int  # 0-based position among the reference words
+
+
 class AssessmentOut(BaseModel):
     id: uuid.UUID
     attempt_id: str
     status: Literal["queued", "under_review", "done", "failed"]
-    result: dict | None = None
+    # Null (word_errors empty) until status is "done".
+    scores: Scores | None = None
+    word_errors: list[WordErrorOut] = []
+    evaluation: str | None = None  # short Arabic text
+    transcript: str | None = None  # for the tenant only
+    billed_seconds: float | None = None
     error: str = ""
 
 
@@ -33,11 +52,14 @@ def _out(a: Assessment) -> AssessmentOut:
     status = a.status.value
     if a.runs and a.status in (AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING):
         status = "under_review"
+    done = dict(a.result or {}) if a.status == AssessmentStatus.DONE else {}
+    if "billed_ms" in done:
+        done["billed_seconds"] = done.pop("billed_ms") / 1000
     return AssessmentOut(
+        **done,
         id=a.id,
         attempt_id=a.attempt_id,
         status=status,
-        result=a.result,
         error=a.error if a.status == AssessmentStatus.FAILED else "",
     )
 
@@ -72,6 +94,13 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         raise HTTPException(413, "audio too large")
     if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
         raise HTTPException(415, "unsupported audio type: send WAV")
+    # Refuse what the provider would reject anyway, before it holds any quota.
+    try:
+        info = decode_header(data)
+    except AudioError as exc:
+        raise HTTPException(415, str(exc)) from None
+    if (info.sample_rate, info.channels) != (SAMPLE_RATE, CHANNELS):
+        raise HTTPException(415, "unsupported audio: send 16 kHz mono WAV")
     # One submission per tenant at a time from here to the commit, so each preflight sees the jobs accepted before it.
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited

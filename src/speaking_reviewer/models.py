@@ -58,12 +58,14 @@ class Tenant(Base):
 
 class ApiKey(Base):
     __tablename__ = "api_keys"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_api_keys_idempotency"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
     label: Mapped[str] = mapped_column(String(100), default="")
     prefix: Mapped[str] = mapped_column(String(16))
     key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -85,6 +87,7 @@ class ExtraRequest(Base):
     """A tenant asks for more minutes this cycle. Stays pending until the Control Plane approves it."""
 
     __tablename__ = "extra_requests"
+    __table_args__ = (UniqueConstraint("tenant_id", "idempotency_key", name="uq_extra_requests_idempotency"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
@@ -95,6 +98,45 @@ class ExtraRequest(Base):
     cycle_start: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decided_by: Mapped[str | None] = mapped_column(String(128))  # opaque Control Plane user id
+    idempotency_key: Mapped[str | None] = mapped_column(String(128))
+    # Set when the request names a pack: the price as it was at request time (minor units, e.g. cents).
+    pack_id: Mapped[str | None] = mapped_column(String(64))
+    price_minor: Mapped[int | None] = mapped_column(BigInteger)
+    currency: Mapped[str | None] = mapped_column(String(3))
+
+
+class TenantPacks(Base):
+    """The extra-minute packs and prices of one tenant, replaced as a whole under a version number."""
+
+    __tablename__ = "tenant_packs"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    packs: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{id, minutes, price_minor}]
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class MinuteGrant(Base):
+    """Minutes added by Khatwa without a teacher request. Valid for one cycle, like an approved extra request."""
+
+    __tablename__ = "minute_grants"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_minute_grants_idempotency"),
+        CheckConstraint("ms > 0", name="ck_grant_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    ms: Mapped[int] = mapped_column(BigInteger)
+    reason: Mapped[str] = mapped_column(String(500))
+    idempotency_key: Mapped[str] = mapped_column(String(128))
+    cycle_start: Mapped[date] = mapped_column(Date)
+    granted_by: Mapped[str | None] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class UsageEntry(Base):
@@ -115,6 +157,7 @@ class UsageEntry(Base):
     billed_ms: Mapped[int] = mapped_column(BigInteger)  # assessed (trimmed) audio only
     # True when this already-assessed attempt pushed usage past a limit (allowed; the provider cost is spent).
     over_limit: Mapped[bool] = mapped_column(Boolean, default=False)
+    pool_ms: Mapped[int | None] = mapped_column(BigInteger)  # tenant pool at charge time, for past-cycle reports
     provider: Mapped[str] = mapped_column(String(32), default="")
     # Measurements from day one.
     deepseek_tokens_cached: Mapped[int] = mapped_column(Integer, default=0)

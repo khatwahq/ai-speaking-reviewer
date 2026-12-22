@@ -91,3 +91,49 @@ def test_rejects_non_wav_and_non_pcm16():
     struct.pack_into("<H", wav, 34, 8)  # 8 bits
     with pytest.raises(AudioError):
         decode_header(bytes(wav))
+
+
+def _segments_wav(parts: list[tuple[str, int]], rate: int = 16000) -> bytes:
+    """Build a mono WAV from ("silence"|"speech", ms) parts."""
+    import math
+
+    from speaking_reviewer.providers.audio import _build_wav
+
+    samples: list[int] = []
+    for kind, ms in parts:
+        n = rate * ms // 1000
+        samples += (
+            [0] * n if kind == "silence" else [int(8000 * math.sin(2 * math.pi * 440 * i / rate)) for i in range(n)]
+        )
+    return _build_wav(struct.pack(f"<{len(samples)}h", *samples), rate, 1)
+
+
+def test_only_leading_and_trailing_silence_is_trimmed_pauses_between_words_stay():
+    """Owner rule (22 Dec 20:55): [1 s silence][speech][0.8 s pause][speech][1 s silence]. The 0.8 s pause is part of
+    the student's speech (fluency) and stays, and is billed; the billed length runs from the first speech start to the
+    last speech end (plus the fixed edge padding the provider gets)."""
+    from speaking_reviewer.providers.audio import PAD_MS, WINDOW_MS
+
+    wav = _segments_wav([("silence", 1000), ("speech", 600), ("silence", 800), ("speech", 600), ("silence", 1000)])
+    trimmed, billed_ms = prepare_audio(wav)
+    span_ms = 600 + 800 + 600  # first speech start -> last speech end
+    assert span_ms <= billed_ms <= span_ms + 2 * (PAD_MS + WINDOW_MS)  # edges trimmed down to the padding
+    assert billed_ms == duration_ms(trimmed)
+    info = decode_header(trimmed)
+    pcm = struct.unpack(f"<{info.n_frames}h", trimmed[info.data_offset : info.data_offset + info.n_frames * 2])
+    # the interior pause survived intact: a silent run of at least 0.8 s inside the clip
+    longest = run = 0
+    for s in pcm:
+        run = run + 1 if abs(s) < 50 else 0
+        longest = max(longest, run)
+    pause_ms = longest * 1000 // 16000
+    assert 800 <= pause_ms <= 800 + 2 * (PAD_MS + WINDOW_MS)  # the pause itself (plus at most the edge padding)
+    # and the 0.8 s pause really is in the middle, not at an edge: both halves still contain speech
+    half = len(pcm) // 2
+    assert max(map(abs, pcm[:half])) > 1000 and max(map(abs, pcm[half:])) > 1000
+
+
+def test_a_long_internal_pause_is_not_cut_by_the_30_second_cap_logic():
+    wav = _segments_wav([("speech", 500), ("silence", 5000), ("speech", 500)])
+    _, billed_ms = prepare_audio(wav)
+    assert billed_ms >= 6000  # all 6 s are speech time for billing

@@ -1,0 +1,58 @@
+"""Provider interface and result types for pronunciation assessment."""
+
+from dataclasses import dataclass, field
+from typing import Protocol, runtime_checkable
+
+
+class ProviderError(Exception):
+    """Base class for provider failures."""
+
+
+class ProviderTransientError(ProviderError):
+    """Timeout, 429 or 5xx: the call may be retried."""
+
+
+class ProviderPermanentError(ProviderError):
+    """Bad audio or auth/config problem: retrying will not help."""
+
+
+@dataclass(frozen=True)
+class PhonemeResult:
+    phoneme: str
+    accuracy: float
+
+
+@dataclass(frozen=True)
+class WordResult:
+    word: str
+    accuracy: float
+    error_type: str  # "None", "Mispronunciation", "Omission", "Insertion", ...
+    phonemes: tuple[PhonemeResult, ...] = ()
+
+    @property
+    def phoneme_errors(self) -> tuple[PhonemeResult, ...]:
+        """Phonemes scored below 60 (where phoneme detail is available)."""
+        return tuple(p for p in self.phonemes if p.accuracy < 60)
+
+
+@dataclass(frozen=True)
+class AssessmentResult:
+    accuracy: float  # 0-100
+    fluency: float  # 0-100
+    completeness: float  # 0-100
+    transcript: str
+    words: tuple[WordResult, ...]
+    audio_ms: int
+    provider: str
+    raw_cost_micro_usd: int
+    prosody: float | None = None  # absent in V1
+    extra: dict = field(default_factory=dict)
+
+
+@runtime_checkable
+class Provider(Protocol):
+    name: str
+
+    def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
+        """Assess `audio` (e.g. audio_format="wav") against `reference_text` in `language` (e.g. "en-US")."""
+        ...

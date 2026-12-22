@@ -180,3 +180,15 @@ def test_usage_report(client, tenant, db):
     assert other.json()["rows"] == []
     for bad in ({"from": later, "to": start}, {"from": "2000-01-01", "to": start}, {"from": start}):
         assert client.get("/admin/reports/usage", params=bad, headers=ADMIN).status_code == 422
+
+
+def test_a_decided_request_cannot_be_flipped_either_way(client, tenant):
+    approved = _ask(client, tenant, minutes=10)["id"]
+    rejected = _ask(client, tenant, minutes=20)["id"]
+    assert client.post(f"/admin/extra-requests/{approved}/approve", headers=ADMIN).status_code == 200
+    assert client.post(f"/admin/extra-requests/{rejected}/reject", headers=ADMIN).status_code == 200
+    r = client.post(f"/admin/extra-requests/{approved}/reject", headers=ADMIN)
+    assert r.status_code == 409 and r.json()["detail"] == "already approved"
+    r = client.post(f"/admin/extra-requests/{rejected}/approve", headers=ADMIN)
+    assert r.status_code == 409 and r.json()["detail"] == "already rejected"
+    assert _limit(client, tenant) == 110 * MIN  # only the approved 10 minutes were added

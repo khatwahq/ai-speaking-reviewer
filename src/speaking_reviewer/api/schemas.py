@@ -11,7 +11,7 @@ MAX_MINUTES = 10_000_000
 class TenantCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     name: str = Field(min_length=1, max_length=200)
-    cycle_day: int = Field(default=1, ge=1, le=28)
+    cycle_day: int = Field(default=1, ge=1, le=31)
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
 
@@ -19,7 +19,7 @@ class TenantCreate(BaseModel):
 class TenantUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     status: TenantStatus | None = None
-    cycle_day: int | None = Field(default=None, ge=1, le=28)
+    cycle_day: int | None = Field(default=None, ge=1, le=31)
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
 

@@ -31,33 +31,52 @@ def test_repeat_key_is_not_charged_even_when_quota_is_exhausted(db, tenant):
     assert not created and again.billed_ms == 20 * MIN
 
 
-def test_student_limit_is_hard(db, tenant):
+def test_check_blocks_new_attempts_at_student_limit(db, tenant):
+    t = db.get(Tenant, tid(tenant))
     ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN - 1000, today=TODAY)
     with pytest.raises(ledger.StudentQuotaExceeded):
-        ledger.charge(db, tid(tenant), "s1", "b", 2000, today=TODAY)
-    ledger.charge(db, tid(tenant), "s1", "c", 1000, today=TODAY)  # exactly at the limit is allowed
-    ledger.charge(db, tid(tenant), "s2", "d", 5000, today=TODAY)  # other students unaffected
+        ledger.check(db, t, "s1", 2000, today=TODAY)
+    ledger.check(db, t, "s1", 1000, today=TODAY)  # exactly at the limit is allowed
+    ledger.check(db, t, "s2", 5000, today=TODAY)  # other students unaffected
 
 
-def test_tenant_pool_is_hard(db, client, tenant):
+def test_check_blocks_new_attempts_at_tenant_pool(db, client, tenant):
     client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 30}, headers={"X-Admin-Key": "test-admin-key"})
     ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN, today=TODAY)
     with pytest.raises(ledger.TenantQuotaExceeded):
-        ledger.charge(db, tid(tenant), "s2", "b", 11 * MIN, today=TODAY)
+        ledger.check(db, db.get(Tenant, tid(tenant)), "s2", 11 * MIN, today=TODAY)
+
+
+def test_assessed_attempt_is_charged_past_the_limit_and_flagged(db, tenant):
+    e1, _ = ledger.charge(db, tid(tenant), "s1", "a", 15 * MIN, today=TODAY)
+    e2, created = ledger.charge(db, tid(tenant), "s1", "b", 10 * MIN, today=TODAY)  # 25 > 20: student limit crossed
+    assert created and not e1.over_limit and e2.over_limit
+    with pytest.raises(ledger.StudentQuotaExceeded):  # the next NEW attempt is blocked
+        ledger.check(db, db.get(Tenant, tid(tenant)), "s1", 1000, today=TODAY)
+
+
+def test_tenant_pool_overrun_is_flagged(db, client, tenant):
+    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 30}, headers={"X-Admin-Key": "test-admin-key"})
+    ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN, today=TODAY)
+    e, _ = ledger.charge(db, tid(tenant), "s2", "b", 15 * MIN, today=TODAY)
+    assert e.over_limit
 
 
 def test_new_cycle_resets_usage(db, tenant):
     ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN, today=date(2026, 12, 22))
     # tenant cycle day is 1, so 1 Jan opens a new cycle
-    ledger.charge(db, tid(tenant), "s1", "b", 5 * MIN, today=date(2027, 1, 1))
+    e, _ = ledger.charge(db, tid(tenant), "s1", "b", 5 * MIN, today=date(2027, 1, 1))
+    assert not e.over_limit
 
 
-def test_suspended_tenant_cannot_charge(db, tenant):
+def test_suspended_tenant_blocked_at_preflight_but_assessed_attempt_still_charged(db, tenant):
     t = db.get(Tenant, tid(tenant))
     t.status = TenantStatus.SUSPENDED
     db.commit()
     with pytest.raises(ledger.TenantSuspended):
-        ledger.charge(db, tid(tenant), "s1", "a", 1000, today=TODAY)
+        ledger.check(db, t, "s1", 1000, today=TODAY)
+    _, created = ledger.charge(db, tid(tenant), "s1", "a", 1000, today=TODAY)  # in flight when it was suspended
+    assert created
 
 
 def test_approved_extra_minutes_raise_pool_for_the_cycle_only(db, tenant):
@@ -86,28 +105,33 @@ def test_non_positive_charge_rejected(db, tenant):
         ledger.charge(db, tid(tenant), "s1", "a", 0, today=TODAY)
 
 
-def test_concurrent_charges_never_overrun_the_limit_or_double_charge(tenant):
-    """10 threads race on a 20-minute limit: only 4 of 6 distinct 5-minute attempts fit; repeated keys count once."""
-    results: list[str] = []
-
-    def worker(key: str):
-        gen = get_session()
-        s = next(gen)
-        try:
-            _, created = ledger.charge(s, tid(tenant), "s1", key, 5 * MIN, today=TODAY)
-            results.append("new" if created else "dup")
-        except ledger.StudentQuotaExceeded:
-            results.append("full")
-        finally:
-            gen.close()
-
-    keys = [f"k{i}" for i in range(6)] + ["k0", "k1", "k2", "k3"]
-    threads = [threading.Thread(target=worker, args=(k,)) for k in keys]
-    [t.start() for t in threads]
-    [t.join() for t in threads]
+def test_concurrent_last_minute_attempts_each_charge_once_and_the_next_is_blocked(tenant):
+    """Both attempts passed preflight with 5 min left: both are charged exactly once; the next new one is blocked."""
     gen = get_session()
     s = next(gen)
-    used = ledger.standing(s, s.get(Tenant, tid(tenant)), "s1", TODAY).student_used_ms
+    ledger.charge(s, tid(tenant), "s1", "seed", 15 * MIN, today=TODAY)
     gen.close()
-    assert used <= 20 * MIN
-    assert used == results.count("new") * 5 * MIN
+    results: list[tuple[str, bool]] = []
+
+    def worker(key: str):
+        g = get_session()
+        sess = next(g)
+        try:
+            e, created = ledger.charge(sess, tid(tenant), "s1", key, 5 * MIN, today=TODAY)
+            results.append((key, created and e.over_limit))
+        finally:
+            g.close()
+
+    keys = ["x", "y", "x", "y", "x"]  # two real attempts, retried concurrently
+    threads = [threading.Thread(target=worker, args=(k,)) for k in keys]
+    [th.start() for th in threads]
+    [th.join() for th in threads]
+    gen = get_session()
+    s = next(gen)
+    t = s.get(Tenant, tid(tenant))
+    st = ledger.standing(s, t, "s1", TODAY)
+    assert st.student_used_ms == 25 * MIN  # 15 + 5 + 5: each attempt once, no duplicates
+    assert sum(1 for _, flagged in results if flagged) == 1  # exactly one of the two crossed the limit
+    with pytest.raises(ledger.StudentQuotaExceeded):
+        ledger.check(s, t, "s1", 1000, today=TODAY)
+    gen.close()

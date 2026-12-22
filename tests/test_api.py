@@ -23,7 +23,7 @@ def test_tenant_defaults_and_validation(client):
     assert client.post("/admin/tenants", json={"slug": "def", "name": "D"}, headers=ADMIN).status_code == 409
     assert client.post("/admin/tenants", json={"slug": "Bad Slug", "name": "D"}, headers=ADMIN).status_code == 422
     assert (
-        client.post("/admin/tenants", json={"slug": "ok", "name": "D", "cycle_day": 29}, headers=ADMIN).status_code
+        client.post("/admin/tenants", json={"slug": "ok", "name": "D", "cycle_day": 32}, headers=ADMIN).status_code
         == 422
     )
 
@@ -39,7 +39,7 @@ def test_api_key_stored_hashed_and_revocable(client, tenant, db):
 
     rows = db.scalars(select(ApiKey)).all()
     assert len(rows) == 1 and tenant["key"] not in (rows[0].key_hash, rows[0].prefix)
-    assert tenant["key"].startswith("kai_") and rows[0].key_hash != tenant["key"]
+    assert tenant["key"].startswith("aisr_") and rows[0].key_hash != tenant["key"]
     assert client.get("/v1/quota", headers=tenant["headers"]).status_code == 200
     listing = client.get(f"/admin/tenants/{tenant['id']}/keys", headers=ADMIN).json()
     assert "key" not in listing[0] and "key_hash" not in listing[0]
@@ -50,7 +50,7 @@ def test_api_key_stored_hashed_and_revocable(client, tenant, db):
 
 def test_tenant_api_rejects_missing_or_wrong_key(client, tenant):
     assert client.get("/v1/quota").status_code == 401
-    assert client.get("/v1/quota", headers={"X-API-Key": "kai_wrong"}).status_code == 401
+    assert client.get("/v1/quota", headers={"X-API-Key": "aisr_wrong"}).status_code == 401
 
 
 def test_quota_and_student_limit(client, tenant):
@@ -102,3 +102,14 @@ def test_usage_summary(client, tenant, db):
         400,
         500,
     )
+
+
+def test_last_used_written_at_most_once_a_minute(client, tenant, db):
+    from speaking_reviewer.models import ApiKey
+
+    client.get("/v1/quota", headers=tenant["headers"])
+    first = db.scalar(select(ApiKey)).last_used_at
+    assert first is not None
+    client.get("/v1/quota", headers=tenant["headers"])
+    db.expire_all()
+    assert db.scalar(select(ApiKey)).last_used_at == first  # second call within a minute: no write

@@ -6,6 +6,7 @@ from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -39,13 +40,13 @@ class ExtraStatus(enum.StrEnum):
 
 class Tenant(Base):
     __tablename__ = "tenants"
-    __table_args__ = (CheckConstraint("cycle_day BETWEEN 1 AND 28", name="ck_tenant_cycle_day"),)
+    __table_args__ = (CheckConstraint("cycle_day BETWEEN 1 AND 31", name="ck_tenant_cycle_day"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     slug: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     status: Mapped[TenantStatus] = mapped_column(Enum(TenantStatus, native_enum=False), default=TenantStatus.ACTIVE)
-    # Monthly cycle starts on this day (1-28) of each month: the client's activation day.
+    # Monthly cycle starts on the client's activation day (1-31); in shorter months it renews on the last day.
     cycle_day: Mapped[int] = mapped_column(Integer, default=1)
     pool_ms: Mapped[int] = mapped_column(BigInteger)
     default_student_ms: Mapped[int] = mapped_column(BigInteger)
@@ -109,6 +110,8 @@ class UsageEntry(Base):
     idempotency_key: Mapped[str] = mapped_column(String(128))
     cycle_start: Mapped[date] = mapped_column(Date)
     billed_ms: Mapped[int] = mapped_column(BigInteger)  # assessed (trimmed) audio only
+    # True when this already-assessed attempt pushed usage past a limit (allowed; the provider cost is spent).
+    over_limit: Mapped[bool] = mapped_column(Boolean, default=False)
     provider: Mapped[str] = mapped_column(String(32), default="")
     # Measurements from day one.
     deepseek_tokens_cached: Mapped[int] = mapped_column(Integer, default=0)

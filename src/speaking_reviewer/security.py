@@ -4,7 +4,7 @@ import secrets
 
 from speaking_reviewer.config import get_settings
 
-KEY_PREFIX = "kai_"
+KEY_PREFIX = "aisr_"
 
 
 def generate_api_key() -> str:

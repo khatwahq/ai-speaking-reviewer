@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, Header, HTTPException
 from sqlalchemy import select
@@ -8,6 +8,8 @@ from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.models import ApiKey, Tenant, TenantStatus
 from speaking_reviewer.security import constant_time_equal, hash_api_key
+
+LAST_USED_GRANULARITY = timedelta(minutes=1)
 
 
 def require_admin(x_admin_key: str = Header(default="")) -> None:
@@ -25,6 +27,8 @@ def current_tenant(x_api_key: str = Header(default=""), db: Session = Depends(ge
     tenant = db.get(Tenant, key.tenant_id)
     if tenant is None or tenant.status != TenantStatus.ACTIVE:
         raise HTTPException(403, "tenant suspended")
-    key.last_used_at = datetime.now(UTC)
-    db.commit()
+    now = datetime.now(UTC)
+    if key.last_used_at is None or now - key.last_used_at > LAST_USED_GRANULARITY:  # at most one write a minute
+        key.last_used_at = now
+        db.commit()
     return tenant

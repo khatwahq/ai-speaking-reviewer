@@ -19,7 +19,7 @@ def upgrade() -> None:
     sa.Column('pool_ms', sa.BigInteger(), nullable=False),
     sa.Column('default_student_ms', sa.BigInteger(), nullable=False),
     sa.Column('created_at', sa.DateTime(timezone=True), server_default=sa.text('now()'), nullable=False),
-    sa.CheckConstraint('cycle_day BETWEEN 1 AND 28', name='ck_tenant_cycle_day'),
+    sa.CheckConstraint('cycle_day BETWEEN 1 AND 31', name='ck_tenant_cycle_day'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('slug')
     )
@@ -66,6 +66,7 @@ def upgrade() -> None:
     sa.Column('idempotency_key', sa.String(length=128), nullable=False),
     sa.Column('cycle_start', sa.Date(), nullable=False),
     sa.Column('billed_ms', sa.BigInteger(), nullable=False),
+    sa.Column('over_limit', sa.Boolean(), nullable=False),
     sa.Column('provider', sa.String(length=32), nullable=False),
     sa.Column('deepseek_tokens_cached', sa.Integer(), nullable=False),
     sa.Column('deepseek_tokens_uncached', sa.Integer(), nullable=False),

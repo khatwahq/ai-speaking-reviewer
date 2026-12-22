@@ -1,7 +1,8 @@
 """Quota checks and the idempotent usage ledger.
 
 Rules: one charge per assessed attempt (idempotency key); a provider failure never reaches `charge`, and a retry of
-the same attempt reuses its key, so nothing is charged twice. Limits are hard at tenant and student level.
+the same attempt reuses its key, so nothing is charged twice. Limits are hard for NEW attempts (`check`, preflight);
+`charge` of an already-assessed attempt always records, flagging `over_limit` when it crosses a limit.
 """
 
 import uuid
@@ -88,7 +89,7 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
 
 
 def check(db: Session, tenant: Tenant, student_ref: str, requested_ms: int, today: date | None = None) -> Standing:
-    """Raise if the attempt would not fit. Used before the provider call (preflight) and again inside `charge`."""
+    """Raise if the attempt would not fit. Used before the provider call (preflight) only."""
     if tenant.status != TenantStatus.ACTIVE:
         raise TenantSuspended
     st = standing(db, tenant, student_ref, today)
@@ -133,7 +134,12 @@ def charge(
     if existing is not None:
         db.rollback()  # release the lock; nothing to write
         return existing, False
-    st = check(db, tenant, student_ref, billed_ms, today)
+    # No limit check here: an attempt that passed preflight and was assessed is always recorded (the provider cost
+    # is spent and the student got a result). Usage past a limit is flagged for reporting; `check` blocks the next one.
+    st = standing(db, tenant, student_ref, today)
+    over = st.tenant_used_ms + billed_ms > st.tenant_limit_ms or (
+        st.student_remaining_ms is not None and billed_ms > st.student_remaining_ms
+    )
     m = measurements or Measurements()
     entry = UsageEntry(
         tenant_id=tenant_id,
@@ -141,6 +147,7 @@ def charge(
         idempotency_key=idempotency_key,
         cycle_start=st.cycle_start,
         billed_ms=billed_ms,
+        over_limit=over,
         provider=m.provider,
         deepseek_tokens_cached=m.deepseek_tokens_cached,
         deepseek_tokens_uncached=m.deepseek_tokens_uncached,

@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60
+    # Extra-minute packs offered when the Control Plane has set none for a tenant: (minutes, price in USD cents).
+    default_packs: tuple[tuple[int, int], ...] = ((1_000, 3_000), (5_000, 15_000))
     # Student feedback (DeepSeek). Empty key = template-only feedback.
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"

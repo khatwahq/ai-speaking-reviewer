@@ -21,7 +21,7 @@ to that. Silence is trimmed before the provider call and the trimmed length is w
 
 ## Money and time
 Durations are integer milliseconds; costs are integer micro-USD. One charge per assessed attempt (idempotency key);
-limits are hard at tenant and student level; the billing cycle starts on each tenant's own day (1-28).
+limits are hard at tenant and student level; the billing cycle starts on each tenant's own day (1-31, renewing on the last day of shorter months).
 
 ## Pull requests
 Free plan: no branch protection on private repos. Convention: merge only with green CI and Supervisor review.

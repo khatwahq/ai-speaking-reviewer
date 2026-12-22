@@ -9,9 +9,10 @@ from speaking_reviewer.db import get_session
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
 from speaking_reviewer.storage import get_storage
 from tests.conftest import ADMIN
+from tests.providers.helpers import make_wav
 
 MIN = 60_000
-WAV = b"RIFF" + b"\x00" * 4 + b"WAVE" + b"\x00" * 92
+WAV = make_wav()
 
 
 def submit(client, tenant, attempt="att-1", student="stu-1", **over):

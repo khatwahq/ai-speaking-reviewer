@@ -27,6 +27,9 @@ class AudioStorage:
         tmp.replace(path)
         return relative, hashlib.sha256(data).hexdigest()
 
+    def path(self, relative: str) -> Path:
+        return self._resolve(relative)
+
     def read(self, relative: str) -> bytes:
         return self._resolve(relative).read_bytes()
 

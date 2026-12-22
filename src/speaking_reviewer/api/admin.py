@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,7 +11,7 @@ from speaking_reviewer.api import schemas
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
-from speaking_reviewer.models import ApiKey, ExtraRequest, ExtraStatus, Tenant, UsageEntry
+from speaking_reviewer.models import ApiKey, ExtraRequest, ExtraStatus, Pack, Tenant, UsageEntry
 from speaking_reviewer.security import generate_api_key, hash_api_key
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], tags=["admin"])
@@ -141,6 +141,18 @@ def tenant_usage(tenant_id: uuid.UUID, db: Session = Depends(get_session)):
             )
         ),
     )
+
+
+@router.put("/tenants/{tenant_id}/packs", response_model=list[schemas.PackOut])
+def set_packs(tenant_id: uuid.UUID, body: schemas.PacksPut, db: Session = Depends(get_session)):
+    """Replace the tenant's pack list (an empty list restores the global defaults)."""
+    _tenant(db, tenant_id)
+    if len({p.minutes for p in body.packs}) != len(body.packs):
+        raise HTTPException(422, "duplicate pack size")
+    db.execute(delete(Pack).where(Pack.tenant_id == tenant_id))
+    db.add_all(Pack(tenant_id=tenant_id, minutes=p.minutes, price_usd_cents=p.price_usd_cents) for p in body.packs)
+    db.commit()
+    return sorted(body.packs, key=lambda p: p.minutes)
 
 
 @router.get("/extra-requests", response_model=list[schemas.ExtraRequestOut])

@@ -1,8 +1,10 @@
 import json
+import logging
 import uuid
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,7 +14,11 @@ from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
+from speaking_reviewer.providers import audio as wav
 from speaking_reviewer.storage import get_storage
+
+log = logging.getLogger(__name__)
+access_log = logging.getLogger("speaking_reviewer.audio_access")
 
 router = APIRouter(prefix="/v1", tags=["assessments"])
 
@@ -20,12 +26,31 @@ Ref = Annotated[str, Form(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:
 WAV_TYPES = {"audio/wav", "audio/x-wav", "audio/wave"}  # nothing else until the service can transcode
 
 
+class Scores(BaseModel):
+    accuracy: float
+    fluency: float
+    completeness: float
+    overall: float
+
+
+class WordError(BaseModel):
+    word: str
+    type: Literal["mispronunciation", "omission", "insertion"]
+    index: int
+
+
 class AssessmentOut(BaseModel):
+    """The fixed result contract. Result fields are null until status is "done"."""
+
     id: uuid.UUID
     attempt_id: str
     status: Literal["queued", "under_review", "done", "failed"]
-    result: dict | None = None
-    error: str = ""
+    scores: Scores | None = None
+    word_errors: list[WordError] | None = None
+    evaluation: str | None = None  # short Arabic text
+    transcript: str | None = None  # for the LMS only; never sent to DeepSeek
+    billed_seconds: float | None = None
+    error: str = ""  # only when status is "failed"
 
 
 def _out(a: Assessment) -> AssessmentOut:
@@ -37,8 +62,8 @@ def _out(a: Assessment) -> AssessmentOut:
         id=a.id,
         attempt_id=a.attempt_id,
         status=status,
-        result=a.result,
         error=a.error if a.status == AssessmentStatus.FAILED else "",
+        **(a.result or {}),
     )
 
 
@@ -70,8 +95,14 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         raise HTTPException(422, "empty audio")
     if len(data) > get_settings().max_upload_bytes:
         raise HTTPException(413, "audio too large")
-    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
-        raise HTTPException(415, "unsupported audio type: send WAV")
+    try:  # refuse a doomed file now, before it holds any quota
+        info = wav.decode_header(data)
+    except wav.AudioError as exc:
+        raise HTTPException(415, str(exc)) from None
+    if (info.sample_rate, info.channels) != (wav.SAMPLE_RATE, wav.CHANNELS):
+        raise HTTPException(415, f"audio must be 16 kHz mono PCM16 WAV, got {info.sample_rate} Hz / {info.channels} ch")
+    if wav.duration_ms(data) > (wav.MAX_SECONDS + wav.TOLERANCE_SECONDS) * 1000:
+        raise HTTPException(422, f"audio longer than {wav.MAX_SECONDS + wav.TOLERANCE_SECONDS} s")
     # One submission per tenant at a time from here to the commit, so each preflight sees the jobs accepted before it.
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited
@@ -111,3 +142,20 @@ def get_assessment(
     if job is None or job.tenant_id != tenant.id:
         raise HTTPException(404, "assessment not found")
     return _out(job)
+
+
+@router.get("/assessments/{assessment_id}/audio", response_class=FileResponse)
+def get_audio(
+    assessment_id: Annotated[uuid.UUID, Path()],
+    tenant: Tenant = Depends(current_tenant),
+    db: Session = Depends(get_session),
+):
+    """The student's recording (for the teacher). Tenant-scoped; every access is logged."""
+    job = db.get(Assessment, assessment_id)
+    if job is None or job.tenant_id != tenant.id:
+        raise HTTPException(404, "assessment not found")
+    path = get_storage().path(job.audio_path)
+    if not path.is_file():
+        raise HTTPException(404, "recording not available")
+    access_log.info("audio read tenant=%s assessment=%s", tenant.id, job.id)
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})

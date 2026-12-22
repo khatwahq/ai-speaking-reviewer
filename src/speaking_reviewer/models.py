@@ -163,3 +163,18 @@ class Assessment(Base):
     error: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class Pack(Base):
+    """An extra-minutes pack a tenant may request, with the price the Control Plane set for it."""
+
+    __tablename__ = "packs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "minutes"),
+        CheckConstraint("minutes > 0 AND price_usd_cents >= 0", name="ck_pack_positive"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    minutes: Mapped[int] = mapped_column(Integer)
+    price_usd_cents: Mapped[int] = mapped_column(Integer)

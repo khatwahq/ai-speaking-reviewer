@@ -33,6 +33,14 @@ class PipelinePermanent(Exception):
     pass
 
 
+class PipelineAuthWait(PipelineTransient):
+    """The provider rejected our credentials: wait for operations to fix the key. Does NOT consume MAX_RUNS, so a key
+    outage cannot fail every queued attempt; the job just keeps being retried at AUTH_WAIT intervals."""
+
+
+AUTH_WAIT = timedelta(minutes=5)
+
+
 Pipeline = Callable[[Assessment], dict[str, Any]]
 
 
@@ -82,6 +90,17 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
     now = now or _now()
     try:
         result = pipeline(job)
+    except PipelineAuthWait as exc:
+        log.error("assessment %s: provider rejected our credentials; job kept waiting (%s)", job_id, exc)
+        _finalize(
+            db,
+            job_id,
+            claimed,
+            status=AssessmentStatus.QUEUED,
+            error="provider credentials rejected",
+            next_run_at=now + AUTH_WAIT,
+            runs=claimed - 1,  # give the run back (claim identity is only needed while the job is PROCESSING)
+        )
     except PipelineTransient as exc:
         _retry(db, job_id, claimed, str(exc), now)
     except PipelinePermanent as exc:

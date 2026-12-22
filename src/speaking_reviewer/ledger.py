@@ -100,6 +100,46 @@ def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today:
     return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used)
 
 
+def standings_bulk(
+    db: Session, tenant: Tenant, student_refs: list[str], today: date | None = None
+) -> tuple[Standing, list[tuple[str, Standing]]]:
+    """The tenant standing plus one standing per student, in three queries (for a class list screen)."""
+    base = standing(db, tenant, None, today)
+    refs = list(dict.fromkeys(student_refs))
+    limits = dict(
+        db.execute(
+            select(StudentLimit.student_ref, StudentLimit.limit_ms).where(
+                StudentLimit.tenant_id == tenant.id, StudentLimit.student_ref.in_(refs)
+            )
+        ).all()
+    )
+    used = dict(
+        db.execute(
+            select(UsageEntry.student_ref, func.sum(UsageEntry.billed_ms))
+            .where(
+                UsageEntry.tenant_id == tenant.id,
+                UsageEntry.cycle_start == base.cycle_start,
+                UsageEntry.student_ref.in_(refs),
+            )
+            .group_by(UsageEntry.student_ref)
+        ).all()
+    )
+    out = [
+        (
+            ref,
+            Standing(
+                base.cycle_start,
+                base.tenant_limit_ms,
+                base.tenant_used_ms,
+                limits.get(ref, tenant.default_student_ms),
+                int(used.get(ref, 0)),
+            ),
+        )
+        for ref in refs
+    ]
+    return base, out
+
+
 def reserved(db: Session, tenant_id: uuid.UUID, student_ref: str) -> tuple[int, int]:
     """Milliseconds held by queued/processing attempts: (whole tenant, this student)."""
     total, student = db.execute(

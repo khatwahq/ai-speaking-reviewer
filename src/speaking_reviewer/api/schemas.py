@@ -94,3 +94,45 @@ class UsageSummary(BaseModel):
     deepseek_tokens_out: int
     cost_micro_usd: int
     storage_bytes: int
+
+
+class PackIn(BaseModel):
+    minutes: int = Field(gt=0, le=MAX_MINUTES)
+    price_usd_cents: int = Field(ge=0, le=100_000_000)
+
+
+class PacksPut(BaseModel):
+    packs: list[PackIn] = Field(max_length=20)
+
+
+class PackOut(PackIn):
+    pass
+
+
+class TenantOutLite(BaseModel):
+    default_student_ms: int
+    pool_ms: int
+
+
+class DefaultAllowanceIn(BaseModel):
+    minutes: int = Field(gt=0, le=MAX_MINUTES)
+
+
+class StudentExtraIn(BaseModel):
+    minutes: int = Field(gt=0, le=MAX_MINUTES)
+
+
+class BulkQuotaIn(BaseModel):
+    student_refs: list[str] = Field(min_length=1, max_length=1000)
+
+
+class StudentStandingOut(StandingOut):
+    student_ref: str
+
+
+class BulkQuotaOut(BaseModel):
+    cycle_start: date
+    tenant_limit_ms: int
+    tenant_used_ms: int
+    tenant_remaining_ms: int
+    students: list[StudentStandingOut]

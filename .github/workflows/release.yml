@@ -1,0 +1,37 @@
+# Publishes the Docker image when a version tag is pushed (v*). Only a commit that is on main and whose CI passed is
+# published; the exact image digest is printed in the job summary, and that digest (not the tag) is what a server runs.
+name: Release image
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/khatwahq/ai-speaking-reviewer
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tagged commit is on main and its CI passed
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "tag is not on main"; exit 1; }
+          ok=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '[.check_runs[] | select(.name | startswith("backend") or startswith("secret scan"))] | (length >= 2) and all(.conclusion == "success")')
+          [ "$ok" = true ] || { echo "CI has not passed for $GITHUB_SHA"; exit 1; }
+      - name: Build
+        run: docker build -t "$IMAGE:${GITHUB_REF_NAME}" .
+      - name: Push and print the digest
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:${GITHUB_REF_NAME}"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:${GITHUB_REF_NAME}")
+          echo "Image to run: \`$digest\`" | tee -a "$GITHUB_STEP_SUMMARY"

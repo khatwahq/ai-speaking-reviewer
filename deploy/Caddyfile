@@ -1,0 +1,14 @@
+# TLS proxy: Caddy gets and renews the certificate for AISR_DOMAIN by itself (DNS must point at this server first).
+{$AISR_DOMAIN} {
+	# /admin is for the Control Plane only: refuse everyone else before the key is even checked.
+	@admin_denied {
+		path /admin /admin/*
+		not remote_ip {$AISR_ADMIN_IPS}
+	}
+	respond @admin_denied 403
+
+	request_body {
+		max_size 3MB
+	}
+	reverse_proxy api:8000
+}

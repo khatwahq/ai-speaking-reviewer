@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from khatwa_ai.cycle import cycle_start
+from speaking_reviewer.cycle import cycle_start
 
 
 @pytest.mark.parametrize(

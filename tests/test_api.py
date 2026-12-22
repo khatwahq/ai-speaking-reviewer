@@ -35,7 +35,7 @@ def test_update_tenant_and_suspend(client, tenant):
 
 
 def test_api_key_stored_hashed_and_revocable(client, tenant, db):
-    from khatwa_ai.models import ApiKey
+    from speaking_reviewer.models import ApiKey
 
     rows = db.scalars(select(ApiKey)).all()
     assert len(rows) == 1 and tenant["key"] not in (rows[0].key_hash, rows[0].prefix)
@@ -91,7 +91,7 @@ def test_rejected_request_adds_nothing(client, tenant):
 def test_usage_summary(client, tenant, db):
     import uuid
 
-    from khatwa_ai import ledger
+    from speaking_reviewer import ledger
 
     ledger.charge(db, uuid.UUID(tenant["id"]), "s1", "a", 7000, ledger.Measurements("azure", 1, 2, 3, 400, 500))
     u = client.get(f"/admin/tenants/{tenant['id']}/usage", headers=ADMIN).json()

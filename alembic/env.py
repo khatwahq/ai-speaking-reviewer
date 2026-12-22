@@ -1,9 +1,9 @@
 from alembic import context
 from sqlalchemy import create_engine
 
-from khatwa_ai import models  # noqa: F401  (registers tables)
-from khatwa_ai.config import get_settings
-from khatwa_ai.db import Base
+from speaking_reviewer import models  # noqa: F401  (registers tables)
+from speaking_reviewer.config import get_settings
+from speaking_reviewer.db import Base
 
 target_metadata = Base.metadata
 

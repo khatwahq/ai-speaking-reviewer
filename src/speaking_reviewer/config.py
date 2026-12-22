@@ -4,9 +4,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="KHATWA_AI_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="AISR_", env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://khatwa_ai:khatwa_ai@localhost:5432/khatwa_ai"
+    database_url: str = "postgresql+psycopg://speaking_reviewer:speaking_reviewer@localhost:5432/speaking_reviewer"
     admin_key: str = ""
     key_pepper: str = ""
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.

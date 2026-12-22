@@ -1,8 +1,8 @@
 from fastapi import FastAPI
 
-from khatwa_ai.api import admin, tenant
+from speaking_reviewer.api import admin, tenant
 
-app = FastAPI(title="Khatwa AI", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="AI Speaking Reviewer", docs_url=None, redoc_url=None, openapi_url=None)
 app.include_router(admin.router)
 app.include_router(tenant.router)
 

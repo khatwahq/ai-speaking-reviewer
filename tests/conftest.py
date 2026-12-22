@@ -7,15 +7,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
 TEST_DB = os.environ.get(
-    "KHATWA_AI_TEST_DATABASE_URL", "postgresql+psycopg://khatwa_ai:khatwa_ai@localhost:5432/khatwa_ai_test"
+    "AISR_TEST_DATABASE_URL",
+    "postgresql+psycopg://speaking_reviewer:speaking_reviewer@localhost:5432/speaking_reviewer_test",
 )
-os.environ["KHATWA_AI_DATABASE_URL"] = TEST_DB
-os.environ["KHATWA_AI_ADMIN_KEY"] = "test-admin-key"
-os.environ["KHATWA_AI_KEY_PEPPER"] = "test-pepper"
+os.environ["AISR_DATABASE_URL"] = TEST_DB
+os.environ["AISR_ADMIN_KEY"] = "test-admin-key"
+os.environ["AISR_KEY_PEPPER"] = "test-pepper"
 
-from khatwa_ai.config import get_settings  # noqa: E402
-from khatwa_ai.db import get_session, reset_engine  # noqa: E402
-from khatwa_ai.main import app  # noqa: E402
+from speaking_reviewer.config import get_settings  # noqa: E402
+from speaking_reviewer.db import get_session, reset_engine  # noqa: E402
+from speaking_reviewer.main import app  # noqa: E402
 
 ADMIN = {"X-Admin-Key": "test-admin-key"}
 

@@ -19,7 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from khatwa_ai.db import Base
+from speaking_reviewer.db import Base
 
 
 def _uuid() -> uuid.UUID:

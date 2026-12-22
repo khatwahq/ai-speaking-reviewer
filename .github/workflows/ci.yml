@@ -20,16 +20,16 @@ jobs:
       postgres:
         image: mirror.gcr.io/library/postgres:17-alpine
         env:
-          POSTGRES_DB: khatwa_ai_test
-          POSTGRES_USER: khatwa_ai
+          POSTGRES_DB: speaking_reviewer_test
+          POSTGRES_USER: speaking_reviewer
           POSTGRES_PASSWORD: ci-only-throwaway
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U khatwa_ai" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U speaking_reviewer" --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      KHATWA_AI_TEST_DATABASE_URL: postgresql+psycopg://khatwa_ai:ci-only-throwaway@localhost:5432/khatwa_ai_test
-      KHATWA_AI_DATABASE_URL: postgresql+psycopg://khatwa_ai:ci-only-throwaway@localhost:5432/khatwa_ai_test
-      KHATWA_AI_KEY_PEPPER: ci-only-pepper
+      AISR_TEST_DATABASE_URL: postgresql+psycopg://speaking_reviewer:ci-only-throwaway@localhost:5432/speaking_reviewer_test
+      AISR_DATABASE_URL: postgresql+psycopg://speaking_reviewer:ci-only-throwaway@localhost:5432/speaking_reviewer_test
+      AISR_KEY_PEPPER: ci-only-pepper
     steps:
       - uses: actions/checkout@v4
         with:

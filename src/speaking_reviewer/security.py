@@ -2,7 +2,7 @@ import hashlib
 import hmac
 import secrets
 
-from khatwa_ai.config import get_settings
+from speaking_reviewer.config import get_settings
 
 KEY_PREFIX = "kai_"
 
@@ -15,7 +15,7 @@ def hash_api_key(key: str) -> str:
     """Keyed hash (HMAC-SHA256 with the server pepper). Keys are 256-bit random, so no slow KDF is needed."""
     pepper = get_settings().key_pepper
     if not pepper:
-        raise RuntimeError("KHATWA_AI_KEY_PEPPER is not set")
+        raise RuntimeError("AISR_KEY_PEPPER is not set")
     return hmac.new(pepper.encode(), key.encode(), hashlib.sha256).hexdigest()
 
 

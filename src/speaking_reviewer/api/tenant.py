@@ -4,12 +4,12 @@ from fastapi import APIRouter, Depends, Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from khatwa_ai import ledger
-from khatwa_ai.api import schemas
-from khatwa_ai.api.admin import MS_PER_MIN, _standing_out
-from khatwa_ai.api.deps import current_tenant
-from khatwa_ai.db import get_session
-from khatwa_ai.models import ExtraRequest, StudentLimit, Tenant
+from speaking_reviewer import ledger
+from speaking_reviewer.api import schemas
+from speaking_reviewer.api.admin import MS_PER_MIN, _standing_out
+from speaking_reviewer.api.deps import current_tenant
+from speaking_reviewer.db import get_session
+from speaking_reviewer.models import ExtraRequest, StudentLimit, Tenant
 
 router = APIRouter(prefix="/v1", tags=["tenant"])
 

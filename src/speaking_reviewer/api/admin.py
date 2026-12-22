@@ -6,13 +6,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from khatwa_ai import ledger
-from khatwa_ai.api import schemas
-from khatwa_ai.api.deps import require_admin
-from khatwa_ai.config import get_settings
-from khatwa_ai.db import get_session
-from khatwa_ai.models import ApiKey, ExtraRequest, ExtraStatus, Tenant, UsageEntry
-from khatwa_ai.security import generate_api_key, hash_api_key
+from speaking_reviewer import ledger
+from speaking_reviewer.api import schemas
+from speaking_reviewer.api.deps import require_admin
+from speaking_reviewer.config import get_settings
+from speaking_reviewer.db import get_session
+from speaking_reviewer.models import ApiKey, ExtraRequest, ExtraStatus, Tenant, UsageEntry
+from speaking_reviewer.security import generate_api_key, hash_api_key
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], tags=["admin"])
 

@@ -12,8 +12,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from khatwa_ai.cycle import cycle_start
-from khatwa_ai.models import ExtraRequest, ExtraStatus, StudentLimit, Tenant, TenantStatus, UsageEntry
+from speaking_reviewer.cycle import cycle_start
+from speaking_reviewer.models import ExtraRequest, ExtraStatus, StudentLimit, Tenant, TenantStatus, UsageEntry
 
 
 class QuotaError(Exception):

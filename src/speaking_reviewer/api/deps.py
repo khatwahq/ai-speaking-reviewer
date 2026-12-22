@@ -4,10 +4,10 @@ from fastapi import Depends, Header, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from khatwa_ai.config import get_settings
-from khatwa_ai.db import get_session
-from khatwa_ai.models import ApiKey, Tenant, TenantStatus
-from khatwa_ai.security import constant_time_equal, hash_api_key
+from speaking_reviewer.config import get_settings
+from speaking_reviewer.db import get_session
+from speaking_reviewer.models import ApiKey, Tenant, TenantStatus
+from speaking_reviewer.security import constant_time_equal, hash_api_key
 
 
 def require_admin(x_admin_key: str = Header(default="")) -> None:

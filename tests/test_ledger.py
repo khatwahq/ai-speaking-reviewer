@@ -4,10 +4,10 @@ from datetime import date
 
 import pytest
 
-from khatwa_ai import ledger
-from khatwa_ai.db import get_session
-from khatwa_ai.ledger import Measurements
-from khatwa_ai.models import ExtraRequest, ExtraStatus, Tenant, TenantStatus
+from speaking_reviewer import ledger
+from speaking_reviewer.db import get_session
+from speaking_reviewer.ledger import Measurements
+from speaking_reviewer.models import ExtraRequest, ExtraStatus, Tenant, TenantStatus
 
 MIN = 60_000
 TODAY = date(2026, 12, 22)

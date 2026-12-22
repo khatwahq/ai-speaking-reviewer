@@ -3,7 +3,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from khatwa_ai.models import ExtraStatus, TenantStatus
+from speaking_reviewer.models import ExtraStatus, TenantStatus
 
 MAX_MINUTES = 10_000_000
 

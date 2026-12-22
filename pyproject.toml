@@ -1,5 +1,5 @@
 [project]
-name = "khatwa-ai"
+name = "ai-speaking-reviewer"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 # Dependencies are pinned with hashes in requirements/*.txt (compiled from requirements/*.in with uv).

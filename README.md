@@ -11,6 +11,10 @@ export AISR_TEST_DATABASE_URL=postgresql+psycopg://USER:PASS@localhost:5432/spea
 ```
 Config comes from `AISR_*` env vars (see `.env.example`). No secrets in the repo; tests never call real providers.
 
+## Deploy
+The service refuses request bodies over `AISR_MAX_UPLOAD_BYTES` (2 MiB) plus 64 KiB of form data. Set the same limit on the
+reverse proxy in front of it (nginx: `client_max_body_size 2200k;`) so oversized uploads stop there.
+
 ## Audio
 Assessment input is WAV PCM16, 16 kHz, mono (plain or WAVE_FORMAT_EXTENSIBLE header); clients must record or convert
 to that. Silence is trimmed before the provider call and the trimmed length is what gets billed.

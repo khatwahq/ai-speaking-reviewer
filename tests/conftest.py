@@ -39,7 +39,10 @@ def _clean():
     engine = create_engine(TEST_DB)
     with engine.begin() as c:
         c.execute(
-            text("TRUNCATE usage_ledger, extra_requests, student_limits, api_keys, tenants RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE assessments, usage_ledger, extra_requests, student_limits, api_keys, tenants "
+                "RESTART IDENTITY CASCADE"
+            )
         )
     engine.dispose()
 
@@ -67,3 +70,11 @@ def tenant(client):
     assert r.status_code == 201
     key = client.post(f"/admin/tenants/{r.json()['id']}/keys", json={"label": "lms"}, headers=ADMIN).json()
     return {"id": r.json()["id"], "key": key["key"], "headers": {"X-API-Key": key["key"]}}
+
+
+@pytest.fixture(autouse=True)
+def _audio_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("AISR_AUDIO_DIR", str(tmp_path / "audio"))
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()

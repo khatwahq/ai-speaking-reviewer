@@ -13,7 +13,7 @@ the panel host and from client servers.
    the Azure and DeepSeek keys himself. Set an Azure budget alert.
 3. `docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d`.
 4. The `proxy` service (Caddy) gets the TLS certificate for `AISR_DOMAIN` by itself once the DNS record points here, caps
-   request bodies at 3 MB and answers `/admin/*` with 403 to every address not listed in `AISR_ADMIN_IPS` (the Control
+   request bodies at 2200 KiB (the API accepts 2 MiB of audio plus form overhead), sets HSTS and request timeouts, and answers `/admin/*` with 403 to every address not listed in `AISR_ADMIN_IPS` (the Control
    Plane). `/healthz` is the liveness probe. The API itself is not published.
 5. Create the first tenant from the Control Plane (or `POST /admin/tenants` with the admin key), then its API key.
 

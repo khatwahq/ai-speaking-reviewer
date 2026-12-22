@@ -1,0 +1,30 @@
+{
+	# No admin endpoint inside the container (it would listen on localhost:2019 and is not needed).
+	admin off
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			write 90s
+			idle 2m
+		}
+	}
+}
+
+# TLS proxy: Caddy gets and renews the certificate for AISR_DOMAIN by itself (DNS must point at this server first).
+{$AISR_DOMAIN} {
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# /admin is for the Control Plane only: refuse everyone else before the key is even checked.
+	@admin_denied {
+		path /admin /admin/*
+		not remote_ip {$AISR_ADMIN_IPS}
+	}
+	respond @admin_denied 403
+
+	# The API accepts 2 MiB of audio; the rest is multipart overhead.
+	request_body {
+		max_size 2200KiB
+	}
+	reverse_proxy api:8000
+}

@@ -4,4 +4,5 @@ sqlalchemy>=2
 psycopg[binary]
 alembic
 pydantic-settings
+python-multipart
 httpx

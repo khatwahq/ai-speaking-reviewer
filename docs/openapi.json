@@ -532,17 +532,56 @@
             ],
             "title": "Status"
           },
-          "result": {
+          "scores": {
             "anyOf": [
               {
-                "additionalProperties": true,
-                "type": "object"
+                "$ref": "#/components/schemas/Scores"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "word_errors": {
+            "items": {
+              "$ref": "#/components/schemas/WordErrorOut"
+            },
+            "type": "array",
+            "title": "Word Errors",
+            "default": []
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Result"
+            "title": "Evaluation"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
+          },
+          "billed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Seconds"
           },
           "error": {
             "type": "string",
@@ -735,6 +774,34 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Scores": {
+        "properties": {
+          "accuracy": {
+            "type": "integer",
+            "title": "Accuracy"
+          },
+          "fluency": {
+            "type": "integer",
+            "title": "Fluency"
+          },
+          "completeness": {
+            "type": "integer",
+            "title": "Completeness"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accuracy",
+          "fluency",
+          "completeness",
+          "overall"
+        ],
+        "title": "Scores"
       },
       "StandingOut": {
         "properties": {
@@ -948,6 +1015,34 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WordErrorOut": {
+        "properties": {
+          "word": {
+            "type": "string",
+            "title": "Word"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mispronunciation",
+              "omission",
+              "insertion"
+            ],
+            "title": "Type"
+          },
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "word",
+          "type",
+          "index"
+        ],
+        "title": "WordErrorOut"
       }
     },
     "securitySchemes": {

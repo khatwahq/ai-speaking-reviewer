@@ -20,6 +20,11 @@ The tenant API (header `X-Api-Key`) is described in [docs/API.md](docs/API.md); 
 [docs/openapi.json](docs/openapi.json). After changing a `/v1` route run `PYTHONPATH=src python -m
 speaking_reviewer.openapi_export` (a test fails while the file is stale).
 
+## Worker
+`python -m speaking_reviewer.worker` processes the queue (API and worker need the same database and `AISR_AUDIO_DIR`).
+Run one or more. SIGTERM lets the job in hand finish. It refuses to start without the provider settings; a rejected
+provider key retries every 5 minutes without failing jobs.
+
 ## Audio
 Assessment input is WAV PCM16, 16 kHz, mono (plain or WAVE_FORMAT_EXTENSIBLE header); clients must record or convert
 to that. Silence is trimmed before the provider call and the trimmed length is what gets billed.

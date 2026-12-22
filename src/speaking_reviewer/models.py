@@ -172,7 +172,9 @@ class Assessment(Base):
     audio_bytes: Mapped[int] = mapped_column(BigInteger)
     audio_sha256: Mapped[str] = mapped_column(String(64))
     content_type: Mapped[str] = mapped_column(String(100), default="")
-    runs: Mapped[int] = mapped_column(Integer, default=0)
+    runs: Mapped[int] = mapped_column(Integer, default=0)  # claims so far; only ever grows (it identifies the claim)
+    # Claims that ended because the provider refused our credentials: they do not count towards MAX_RUNS.
+    free_runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

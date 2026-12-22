@@ -1,0 +1,97 @@
+"""One assessment: recording -> provider (which trims the silence, once) -> feedback -> what to store and charge.
+
+No database access here; jobs.run_once commits the returned result and the charge together. The stored result holds the
+transcript for the tenant; feedback.deepseek never sends it out.
+"""
+
+from speaking_reviewer import jobs, ledger
+from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
+from speaking_reviewer.feedback.service import FeedbackClient
+from speaking_reviewer.models import Assessment
+from speaking_reviewer.providers import (
+    AssessmentResult,
+    Provider,
+    ProviderAuthError,
+    ProviderPermanentError,
+    ProviderTransientError,
+)
+from speaking_reviewer.storage import AudioStorage
+
+ERROR_TYPES = {"mispronunciation", "omission", "insertion"}
+
+
+def word_errors(result: AssessmentResult) -> list[tuple[WordError, int]]:
+    """(error, index): the 0-based position among the reference words; an inserted word points at the next one."""
+    errors = []
+    index = 0
+    for word in result.words:
+        kind = word.error_type.lower()
+        if kind in ERROR_TYPES:
+            errors.append((WordError(word.word, kind, word.accuracy), index))
+        if kind != "insertion":
+            index += 1
+    return errors
+
+
+def _score(value: float) -> int:
+    return min(max(round(value), 0), 100)
+
+
+def scores(result: AssessmentResult) -> dict[str, int]:
+    overall = result.overall
+    if overall is None:
+        overall = (result.accuracy + result.fluency + result.completeness) / 3
+    return {
+        "accuracy": _score(result.accuracy),
+        "fluency": _score(result.fluency),
+        "completeness": _score(result.completeness),
+        "overall": _score(overall),
+    }
+
+
+class AssessmentPipeline:
+    def __init__(self, provider: Provider, storage: AudioStorage, feedback_client: FeedbackClient | None = None):
+        self.provider = provider
+        self.storage = storage
+        self.feedback_client = feedback_client  # None: built from the settings (template only without a key)
+
+    def __call__(self, job: Assessment) -> jobs.Outcome:
+        audio = self.storage.read(job.audio_path)
+        try:
+            result = self.provider.assess(audio, "wav", job.reference_text, job.language)
+        except ProviderAuthError as exc:  # before its base class, ProviderTransientError
+            raise jobs.PipelineBlocked(str(exc)) from None
+        except ProviderTransientError as exc:
+            raise jobs.PipelineTransient(str(exc)) from None
+        except ProviderPermanentError as exc:
+            raise jobs.PipelinePermanent(str(exc)) from None
+        errors = word_errors(result)
+        feedback = generate_feedback(
+            FeedbackInput(
+                accuracy=result.accuracy,
+                fluency=result.fluency,
+                completeness=result.completeness,
+                transcript=result.transcript,
+                reference_text=job.reference_text,
+                word_errors=[e for e, _ in errors],
+            ),
+            self.feedback_client,
+        )
+        return jobs.Outcome(
+            result={
+                "scores": scores(result),
+                "word_errors": [{"word": e.word, "type": e.error_type, "index": i} for e, i in errors],
+                "evaluation": feedback.text,
+                "transcript": result.transcript,
+                "billed_ms": result.audio_ms,
+            },
+            billed_ms=result.audio_ms,
+            measurements=ledger.Measurements(
+                provider=result.provider,
+                deepseek_tokens_cached=feedback.tokens_cached,
+                deepseek_tokens_uncached=feedback.tokens_uncached,
+                deepseek_tokens_out=feedback.tokens_out,
+                cost_micro_usd=result.raw_cost_micro_usd + feedback.cost_micro_usd,
+                storage_bytes=job.audio_bytes,
+            ),
+        )

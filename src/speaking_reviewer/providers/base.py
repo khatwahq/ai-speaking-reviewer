@@ -9,11 +9,15 @@ class ProviderError(Exception):
 
 
 class ProviderTransientError(ProviderError):
-    """Timeout, 429 or 5xx: the call may be retried."""
+    """Timeout, 429, 5xx or rejected credentials: the call may be retried."""
+
+
+class ProviderAuthError(ProviderTransientError):
+    """The provider rejected our credentials (401/403): retry after operations fixes the key."""
 
 
 class ProviderPermanentError(ProviderError):
-    """Bad audio or auth/config problem: retrying will not help."""
+    """Bad audio or missing config: retrying will not help."""
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from speaking_reviewer.providers.audio import (
     trim_silence,
 )
 
-from .helpers import make_wav
+from .helpers import make_wav, to_extensible
 
 
 def test_header_and_duration():
@@ -40,27 +40,44 @@ def test_silent_clip_rejected():
         trim_silence(make_wav(tone_ms=0))
 
 
-def test_stereo_supported():
-    out, ms = prepare_audio(make_wav(channels=2))
-    assert decode_header(out).channels == 2
-    assert ms > 1000
+@pytest.mark.parametrize("kwargs", [{"rate": 8000}, {"rate": 44100}, {"rate": 48000}, {"channels": 2}])
+def test_only_16khz_mono_accepted(kwargs):
+    with pytest.raises(AudioError, match="16 kHz mono"):
+        prepare_audio(make_wav(**kwargs))
+
+
+def test_extensible_pcm16_accepted():
+    plain = make_wav()
+    ext = to_extensible(plain)
+    assert duration_ms(ext) == duration_ms(plain)
+    assert prepare_audio(ext) == prepare_audio(plain)  # output is normalized to a plain PCM header
+
+
+def test_extensible_non_pcm16_rejected():
+    for bad in (to_extensible(make_wav(), subformat=3), to_extensible(make_wav(), valid_bits=12)):
+        with pytest.raises(AudioError, match="PCM"):
+            decode_header(bad)
+    short = bytearray(make_wav())
+    struct.pack_into("<H", short, 20, 0xFFFE)  # extensible tag on a 16-byte fmt chunk
+    with pytest.raises(AudioError, match="malformed"):
+        decode_header(bytes(short))
 
 
 def test_raw_over_limit_rejected():
     with pytest.raises(AudioTooLong):
-        prepare_audio(make_wav(lead_ms=0, tone_ms=33_000, trail_ms=0, rate=8000))
+        prepare_audio(make_wav(lead_ms=0, tone_ms=33_000, trail_ms=0))
 
 
 def test_within_tolerance_trimmed_ok():
     # raw 31.5 s but only 10 s of speech -> accepted after trimming
-    out, ms = prepare_audio(make_wav(lead_ms=10_000, tone_ms=10_000, trail_ms=11_500, rate=8000))
+    out, ms = prepare_audio(make_wav(lead_ms=10_000, tone_ms=10_000, trail_ms=11_500))
     assert ms < 11_000
     assert duration_ms(out) == ms
 
 
 def test_trimmed_over_30s_rejected():
     with pytest.raises(AudioTooLong):
-        prepare_audio(make_wav(lead_ms=0, tone_ms=31_000, trail_ms=0, rate=8000))
+        prepare_audio(make_wav(lead_ms=0, tone_ms=31_000, trail_ms=0))
 
 
 def test_rejects_non_wav_and_non_pcm16():

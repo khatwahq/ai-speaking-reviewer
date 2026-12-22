@@ -1,13 +1,15 @@
 import base64
 import json
+import logging
 
 import httpx
 import pytest
 
+from speaking_reviewer.providers.audio import duration_ms, prepare_audio
 from speaking_reviewer.providers.azure import AzurePronunciationProvider, estimate_cost_micro_usd
-from speaking_reviewer.providers.base import ProviderPermanentError, ProviderTransientError
+from speaking_reviewer.providers.base import ProviderAuthError, ProviderPermanentError, ProviderTransientError
 
-from .helpers import make_wav
+from .helpers import make_wav, to_extensible
 
 KEY = "fake-key-do-not-leak-0000"
 
@@ -97,6 +99,7 @@ def test_success_parsing_and_request():
     assert cfg["GradingSystem"] == "HundredMark" and cfg["Granularity"] == "Phoneme" and cfg["EnableMiscue"] is True
     assert "EnableProsodyAssessment" not in cfg
     assert req.content == wav
+    assert req.headers["Content-Type"] == "audio/wav; codecs=audio/pcm; samplerate=16000"
 
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503])
@@ -105,10 +108,44 @@ def test_transient_statuses(status):
         run(lambda r: httpx.Response(status))
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 404])
+@pytest.mark.parametrize("status", [400, 404])
 def test_permanent_statuses(status):
     with pytest.raises(ProviderPermanentError):
         run(lambda r: httpx.Response(status, text="denied"))
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_auth_failure_is_transient_and_alerts(status, caplog):
+    with caplog.at_level(logging.CRITICAL), pytest.raises(ProviderAuthError) as ei:
+        run(lambda r: httpx.Response(status, text=f"bad key {KEY}"))
+    assert isinstance(ei.value, ProviderTransientError)
+    [record] = caplog.records
+    assert record.levelno == logging.CRITICAL and "OPS_ALERT" in record.getMessage()
+    assert str(status) in record.getMessage() and KEY not in caplog.text
+
+
+@pytest.mark.parametrize("kwargs", [{"rate": 8000}, {"rate": 48000}, {"channels": 2}])
+def test_wrong_rate_or_channels_never_reaches_azure(kwargs):
+    calls = []
+    with pytest.raises(ProviderPermanentError, match="16 kHz mono"):
+        provider(calls.append).assess(make_wav(**kwargs), "wav", "x", "en-US")
+    assert calls == []
+
+
+@pytest.mark.parametrize("wrap", [bytes, to_extensible])
+def test_sends_and_bills_the_trimmed_clip(wrap):
+    seen = {}
+
+    def handler(request: httpx.Request):
+        seen["body"] = request.content
+        return httpx.Response(200, json=AZURE_OK)
+
+    wav = make_wav(lead_ms=3000, tone_ms=1000, trail_ms=3000)
+    r = provider(handler).assess(wrap(wav), "wav", "good morning", "en-US")
+    clip, clip_ms = prepare_audio(wav)
+    assert seen["body"] == clip
+    assert r.audio_ms == clip_ms == duration_ms(clip) < 1500
+    assert r.raw_cost_micro_usd == estimate_cost_micro_usd(clip_ms)
 
 
 def test_timeout_and_transport_error_are_transient():
@@ -129,7 +166,7 @@ def test_no_match_is_permanent():
 
 
 def test_key_not_leaked():
-    p = provider(lambda r: httpx.Response(401, text=f"bad key {KEY}"))
+    p = provider(lambda r: httpx.Response(400, text=f"bad key {KEY}"))
     assert KEY not in repr(p) and KEY not in str(p)
     with pytest.raises(ProviderPermanentError) as ei:
         p.assess(make_wav(), "wav", "x", "en-US")

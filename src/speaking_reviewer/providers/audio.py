@@ -10,6 +10,11 @@ TOLERANCE_SECONDS = 2
 PAD_MS = 150
 WINDOW_MS = 20
 RMS_THRESHOLD = 500  # of 32768 full scale (~ -36 dBFS)
+SAMPLE_RATE = 16000  # the only input the provider layer accepts is 16 kHz mono; nothing resamples or downmixes
+CHANNELS = 1
+FORMAT_PCM = 1
+FORMAT_EXTENSIBLE = 0xFFFE
+PCM_SUBFORMAT = bytes.fromhex("0100000000001000800000aa00389b71")  # KSDATAFORMAT_SUBTYPE_PCM
 
 
 class AudioError(ValueError):
@@ -49,7 +54,14 @@ def decode_header(wav: bytes) -> WavInfo:
             if size < 16 or body + 16 > len(wav):
                 raise AudioError("malformed WAV fmt chunk")
             tag, channels, rate, _, _, bits = struct.unpack_from("<HHIIHH", wav, body)
-            if tag != 1 or bits != 16:
+            if tag == FORMAT_EXTENSIBLE:
+                # 40-byte fmt chunk: cbSize, valid bits, channel mask, then the real format as a GUID.
+                if size < 40 or body + 40 > len(wav):
+                    raise AudioError("malformed WAV fmt chunk")
+                valid_bits = struct.unpack_from("<H", wav, body + 18)[0]
+                if valid_bits == 16 and wav[body + 24 : body + 40] == PCM_SUBFORMAT:
+                    tag = FORMAT_PCM
+            if tag != FORMAT_PCM or bits != 16:
                 raise AudioError("unsupported WAV encoding (only PCM 16-bit is supported)")
             if channels not in (1, 2) or rate <= 0:
                 raise AudioError("unsupported WAV channel count or sample rate")
@@ -119,7 +131,13 @@ def trim_silence(wav: bytes) -> tuple[bytes, int]:
 
 
 def prepare_audio(wav: bytes) -> tuple[bytes, int]:
-    """Validate, trim and enforce limits. Returns (trimmed WAV bytes, trimmed duration_ms = billed duration)."""
+    """Validate, trim and enforce limits. Returns (trimmed WAV bytes, trimmed duration_ms = billed duration).
+
+    Accepts 16 kHz mono PCM16 only; the returned WAV always has a plain PCM header.
+    """
+    info = decode_header(wav)
+    if (info.sample_rate, info.channels) != (SAMPLE_RATE, CHANNELS):
+        raise AudioError(f"audio must be 16 kHz mono, got {info.sample_rate} Hz with {info.channels} channel(s)")
     raw_ms = duration_ms(wav)
     if raw_ms > (MAX_SECONDS + TOLERANCE_SECONDS) * 1000:
         raise AudioTooLong(f"clip is {raw_ms} ms; maximum is {MAX_SECONDS + TOLERANCE_SECONDS} s before trimming")

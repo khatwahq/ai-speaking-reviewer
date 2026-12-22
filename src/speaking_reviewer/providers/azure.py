@@ -2,17 +2,21 @@
 
 import base64
 import json
+import logging
 
 import httpx
 
-from speaking_reviewer.providers.audio import AudioError, duration_ms
+from speaking_reviewer.providers.audio import AudioError, decode_header, prepare_audio
 from speaking_reviewer.providers.base import (
     AssessmentResult,
     PhonemeResult,
+    ProviderAuthError,
     ProviderPermanentError,
     ProviderTransientError,
     WordResult,
 )
+
+log = logging.getLogger(__name__)
 
 USD_PER_AUDIO_HOUR = 1.32
 MICRO_USD_PER_MS = USD_PER_AUDIO_HOUR * 1_000_000 / 3_600_000  # ~0.3667
@@ -50,6 +54,12 @@ class AzurePronunciationProvider:
     def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
         if audio_format.lower() != "wav":
             raise ProviderPermanentError(f"unsupported audio format: {audio_format}")
+        try:
+            # Only the trimmed clip is sent, so it is also what gets billed.
+            clip, clip_ms = prepare_audio(audio)
+        except AudioError as exc:
+            raise ProviderPermanentError(f"invalid audio: {exc}") from None
+        info = decode_header(clip)
         config = {
             "ReferenceText": reference_text,
             "GradingSystem": "HundredMark",
@@ -60,13 +70,13 @@ class AzurePronunciationProvider:
         headers = {
             "Ocp-Apim-Subscription-Key": self._key,
             "Pronunciation-Assessment": base64.b64encode(json.dumps(config).encode()).decode(),
-            "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
+            "Content-Type": f"audio/wav; codecs=audio/pcm; samplerate={info.sample_rate}",
             "Accept": "application/json",
         }
         try:
             with httpx.Client(timeout=self.timeout, transport=self._transport) as client:
                 resp = client.post(
-                    self.url, params={"language": language, "format": "detailed"}, headers=headers, content=audio
+                    self.url, params={"language": language, "format": "detailed"}, headers=headers, content=clip
                 )
         except httpx.TimeoutException:
             raise ProviderTransientError("azure request timed out") from None
@@ -76,15 +86,19 @@ class AzurePronunciationProvider:
         status = resp.status_code
         if status == 429 or status >= 500:
             raise ProviderTransientError(f"azure returned HTTP {status}")
+        if status in (401, 403):
+            # A bad or rotated key is our fault, not the attempt's: keep it retryable and tell operations.
+            log.critical("OPS_ALERT azure speech auth failed: HTTP %s, region %s", status, self.region)
+            raise ProviderAuthError(f"azure returned HTTP {status}")
         if status >= 400:
             raise ProviderPermanentError(f"azure returned HTTP {status}")
         try:
             data = resp.json()
         except ValueError:
             raise ProviderTransientError("azure returned invalid JSON") from None
-        return self._parse(data, audio)
+        return self._parse(data, clip_ms)
 
-    def _parse(self, data: dict, audio: bytes) -> AssessmentResult:
+    def _parse(self, data: dict, audio_ms: int) -> AssessmentResult:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
@@ -112,10 +126,6 @@ class AzurePronunciationProvider:
                     phonemes=phonemes,
                 )
             )
-        try:
-            audio_ms = duration_ms(audio)
-        except AudioError:
-            raise ProviderPermanentError("invalid WAV audio") from None
         return AssessmentResult(
             accuracy=float(pa.get("AccuracyScore", 0)),
             fluency=float(pa.get("FluencyScore", 0)),

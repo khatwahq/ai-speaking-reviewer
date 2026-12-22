@@ -1,0 +1,5 @@
+-r prod.in
+pytest
+httpx
+ruff
+pip-audit

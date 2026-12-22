@@ -1,0 +1,169 @@
+"""Quota checks and the idempotent usage ledger.
+
+Rules: one charge per assessed attempt (idempotency key); a provider failure never reaches `charge`, and a retry of
+the same attempt reuses its key, so nothing is charged twice. Limits are hard for NEW attempts (`check`, preflight);
+`charge` of an already-assessed attempt always records, flagging `over_limit` when it crosses a limit.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from speaking_reviewer.cycle import cycle_start
+from speaking_reviewer.models import ExtraRequest, ExtraStatus, StudentLimit, Tenant, TenantStatus, UsageEntry
+
+
+class QuotaError(Exception):
+    code = "quota"
+
+
+class TenantQuotaExceeded(QuotaError):
+    code = "tenant_quota_exceeded"
+
+
+class StudentQuotaExceeded(QuotaError):
+    code = "student_quota_exceeded"
+
+
+class TenantSuspended(QuotaError):
+    code = "tenant_suspended"
+
+
+@dataclass(frozen=True)
+class Standing:
+    cycle_start: date
+    tenant_limit_ms: int
+    tenant_used_ms: int
+    student_limit_ms: int | None = None
+    student_used_ms: int | None = None
+
+    @property
+    def tenant_remaining_ms(self) -> int:
+        return max(self.tenant_limit_ms - self.tenant_used_ms, 0)
+
+    @property
+    def student_remaining_ms(self) -> int | None:
+        if self.student_limit_ms is None or self.student_used_ms is None:
+            return None
+        return max(self.student_limit_ms - self.student_used_ms, 0)
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def standing(db: Session, tenant: Tenant, student_ref: str | None = None, today: date | None = None) -> Standing:
+    start = cycle_start(today or _today(), tenant.cycle_day)
+    extra = db.scalar(
+        select(func.coalesce(func.sum(ExtraRequest.ms), 0)).where(
+            ExtraRequest.tenant_id == tenant.id,
+            ExtraRequest.status == ExtraStatus.APPROVED,
+            ExtraRequest.cycle_start == start,
+        )
+    )
+    used = db.scalar(
+        select(func.coalesce(func.sum(UsageEntry.billed_ms), 0)).where(
+            UsageEntry.tenant_id == tenant.id, UsageEntry.cycle_start == start
+        )
+    )
+    s_limit = s_used = None
+    if student_ref is not None:
+        override = db.scalar(
+            select(StudentLimit.limit_ms).where(
+                StudentLimit.tenant_id == tenant.id, StudentLimit.student_ref == student_ref
+            )
+        )
+        s_limit = override if override is not None else tenant.default_student_ms
+        s_used = db.scalar(
+            select(func.coalesce(func.sum(UsageEntry.billed_ms), 0)).where(
+                UsageEntry.tenant_id == tenant.id,
+                UsageEntry.cycle_start == start,
+                UsageEntry.student_ref == student_ref,
+            )
+        )
+    return Standing(start, tenant.pool_ms + extra, used, s_limit, s_used)
+
+
+def check(db: Session, tenant: Tenant, student_ref: str, requested_ms: int, today: date | None = None) -> Standing:
+    """Raise if the attempt would not fit. Used before the provider call (preflight) only."""
+    if tenant.status != TenantStatus.ACTIVE:
+        raise TenantSuspended
+    st = standing(db, tenant, student_ref, today)
+    if st.tenant_used_ms + requested_ms > st.tenant_limit_ms:
+        raise TenantQuotaExceeded
+    if st.student_remaining_ms is not None and requested_ms > st.student_remaining_ms:
+        raise StudentQuotaExceeded
+    return st
+
+
+@dataclass(frozen=True)
+class Measurements:
+    provider: str = ""
+    deepseek_tokens_cached: int = 0
+    deepseek_tokens_uncached: int = 0
+    deepseek_tokens_out: int = 0
+    cost_micro_usd: int = 0
+    storage_bytes: int = 0
+
+
+def charge(
+    db: Session,
+    tenant_id: uuid.UUID,
+    student_ref: str,
+    idempotency_key: str,
+    billed_ms: int,
+    measurements: Measurements | None = None,
+    today: date | None = None,
+) -> tuple[UsageEntry, bool]:
+    """Record the charge for one assessed attempt. Returns (entry, created); created=False on a repeat key.
+
+    Locks the tenant row, so concurrent charges for one tenant are serialised and the hard limit cannot be overrun.
+    """
+    if billed_ms <= 0:
+        raise ValueError("billed_ms must be positive")
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant_id).with_for_update())
+    if tenant is None:
+        raise LookupError("tenant")
+    existing = db.scalar(
+        select(UsageEntry).where(UsageEntry.tenant_id == tenant_id, UsageEntry.idempotency_key == idempotency_key)
+    )
+    if existing is not None:
+        db.rollback()  # release the lock; nothing to write
+        return existing, False
+    # No limit check here: an attempt that passed preflight and was assessed is always recorded (the provider cost
+    # is spent and the student got a result). Usage past a limit is flagged for reporting; `check` blocks the next one.
+    st = standing(db, tenant, student_ref, today)
+    over = st.tenant_used_ms + billed_ms > st.tenant_limit_ms or (
+        st.student_remaining_ms is not None and billed_ms > st.student_remaining_ms
+    )
+    m = measurements or Measurements()
+    entry = UsageEntry(
+        tenant_id=tenant_id,
+        student_ref=student_ref,
+        idempotency_key=idempotency_key,
+        cycle_start=st.cycle_start,
+        billed_ms=billed_ms,
+        over_limit=over,
+        provider=m.provider,
+        deepseek_tokens_cached=m.deepseek_tokens_cached,
+        deepseek_tokens_uncached=m.deepseek_tokens_uncached,
+        deepseek_tokens_out=m.deepseek_tokens_out,
+        cost_micro_usd=m.cost_micro_usd,
+        storage_bytes=m.storage_bytes,
+    )
+    db.add(entry)
+    try:
+        db.commit()
+    except IntegrityError:  # lost a race on the unique key: the other writer's charge stands
+        db.rollback()
+        existing = db.scalar(
+            select(UsageEntry).where(UsageEntry.tenant_id == tenant_id, UsageEntry.idempotency_key == idempotency_key)
+        )
+        if existing is None:  # pragma: no cover
+            raise
+        return existing, False
+    return entry, True

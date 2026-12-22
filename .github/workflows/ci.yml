@@ -1,0 +1,70 @@
+# Required by convention: branch protection is not available on this plan, so a PR is merged only when every job is green.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHON_VERSION: "3.13"
+jobs:
+  backend:
+    name: backend (ruff, migrations, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17-alpine
+        env:
+          POSTGRES_DB: speaking_reviewer_test
+          POSTGRES_USER: speaking_reviewer
+          POSTGRES_PASSWORD: ci-only-throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U speaking_reviewer" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      AISR_TEST_DATABASE_URL: postgresql+psycopg://speaking_reviewer:ci-only-throwaway@localhost:5432/speaking_reviewer_test
+      AISR_DATABASE_URL: postgresql+psycopg://speaking_reviewer:ci-only-throwaway@localhost:5432/speaking_reviewer_test
+      AISR_KEY_PEPPER: ci-only-pepper
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install --require-hashes -r requirements/dev.txt
+      - run: ruff check . && ruff format --check .
+      - name: Models match migrations
+        run: |
+          alembic upgrade head
+          alembic check
+      - run: pytest
+      - name: Dependency audit
+        run: pip-audit --require-hashes -r requirements/prod.txt
+  secret-scan:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install gitleaks (checksum verified)
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz gitleaks
+      - name: Scan every commit
+        run: ./gitleaks git --redact --no-banner --exit-code 1 --log-opts="--all" .
+      - name: Scan the working tree
+        run: ./gitleaks dir --redact --no-banner --exit-code 1 .

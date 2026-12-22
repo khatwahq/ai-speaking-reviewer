@@ -1,0 +1,1215 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AI Speaking Reviewer: tenant API",
+    "version": "0.1.0"
+  },
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
+  "paths": {
+    "/v1/packs": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "My Packs",
+        "operationId": "my_packs_v1_packs_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PacksOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/quota": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Quota",
+        "operationId": "quota_v1_quota_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/students/{student_ref}/quota": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Student Quota",
+        "operationId": "student_quota_v1_students__student_ref__quota_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "student_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Student Ref"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/students/{student_ref}/limit": {
+      "put": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Set Student Limit",
+        "operationId": "set_student_limit_v1_students__student_ref__limit_put",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentLimitIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "student_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Student Ref"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/extra-requests": {
+      "post": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Request Extra",
+        "operationId": "request_extra_v1_extra_requests_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtraRequestIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtraRequestOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "My Extra Requests",
+        "operationId": "my_extra_requests_v1_extra_requests_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExtraRequestOut"
+                  },
+                  "title": "Response My Extra Requests V1 Extra Requests Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/assessments": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "Submit",
+        "operationId": "submit_v1_assessments_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_submit_v1_assessments_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/assessments/{assessment_id}": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "Get Assessment",
+        "operationId": "get_assessment_v1_assessments__assessment_id__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssessmentOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "assessment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assessment Id"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/assessments/{assessment_id}/audio": {
+      "get": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "Get Audio",
+        "operationId": "get_audio_v1_assessments__assessment_id__audio_get",
+        "responses": {
+          "200": {
+            "description": "The recording as it was uploaded",
+            "content": {
+              "audio/wav": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "assessment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Assessment Id"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/default-student-limit": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Get Default Student Limit",
+        "operationId": "get_default_student_limit_v1_default_student_limit_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultStudentLimitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Set Default Student Limit",
+        "operationId": "set_default_student_limit_v1_default_student_limit_put",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentLimitIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefaultStudentLimitOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/students/{student_ref}/extra-minutes": {
+      "put": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Set Student Extra",
+        "description": "Set (not add to) the student's extra minutes for the current cycle, so a repeated call changes nothing.",
+        "operationId": "set_student_extra_v1_students__student_ref__extra_minutes_put",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudentExtraIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "student_ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_.:-]+$",
+              "title": "Student Ref"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/students/quota": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "Students Quota",
+        "operationId": "students_quota_v1_students_quota_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentsStandingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "refs",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated student refs, 1 to 200",
+              "title": "Refs"
+            },
+            "description": "Comma-separated student refs, 1 to 200"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AssessmentOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "attempt_id": {
+            "type": "string",
+            "title": "Attempt Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "under_review",
+              "done",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "scores": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scores"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "word_errors": {
+            "items": {
+              "$ref": "#/components/schemas/WordErrorOut"
+            },
+            "type": "array",
+            "title": "Word Errors",
+            "default": []
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation"
+          },
+          "transcript": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transcript"
+          },
+          "billed_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billed Seconds"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "attempt_id",
+          "status"
+        ],
+        "title": "AssessmentOut"
+      },
+      "Body_submit_v1_assessments_post": {
+        "properties": {
+          "audio": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Audio"
+          },
+          "student_ref": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Student Ref"
+          },
+          "attempt_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Attempt Id"
+          },
+          "reference_text": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reference Text"
+          },
+          "language": {
+            "type": "string",
+            "maxLength": 16,
+            "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$",
+            "title": "Language",
+            "default": "en-US"
+          },
+          "criteria": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Criteria",
+            "default": "{}"
+          }
+        },
+        "type": "object",
+        "required": [
+          "audio",
+          "student_ref",
+          "attempt_id",
+          "reference_text"
+        ],
+        "title": "Body_submit_v1_assessments_post"
+      },
+      "DefaultStudentLimitOut": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          },
+          "default_student_ms": {
+            "type": "integer",
+            "title": "Default Student Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes",
+          "default_student_ms"
+        ],
+        "title": "DefaultStudentLimitOut"
+      },
+      "ExtraRequestIn": {
+        "properties": {
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "ExtraRequestIn",
+        "description": "Either `minutes`, or `pack_id` (minutes and price then come from the tenant's pack)."
+      },
+      "ExtraRequestOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "tenant_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Tenant Id"
+          },
+          "ms": {
+            "type": "integer",
+            "title": "Ms"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtraStatus"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "cycle_start": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cycle Start"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "pack_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack Id"
+          },
+          "price_minor": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Minor"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "tenant_id",
+          "ms",
+          "status",
+          "note",
+          "cycle_start",
+          "created_at",
+          "decided_at",
+          "pack_id",
+          "price_minor",
+          "currency"
+        ],
+        "title": "ExtraRequestOut"
+      },
+      "ExtraStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "rejected"
+        ],
+        "title": "ExtraStatus"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Pack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+            "title": "Id"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes"
+          },
+          "price_minor": {
+            "type": "integer",
+            "maximum": 1000000000000.0,
+            "minimum": 0.0,
+            "title": "Price Minor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "minutes",
+          "price_minor"
+        ],
+        "title": "Pack"
+      },
+      "PacksOut": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "currency": {
+            "type": "string",
+            "const": "USD",
+            "title": "Currency"
+          },
+          "packs": {
+            "items": {
+              "$ref": "#/components/schemas/Pack"
+            },
+            "type": "array",
+            "title": "Packs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "currency",
+          "packs"
+        ],
+        "title": "PacksOut"
+      },
+      "Scores": {
+        "properties": {
+          "accuracy": {
+            "type": "integer",
+            "title": "Accuracy"
+          },
+          "fluency": {
+            "type": "integer",
+            "title": "Fluency"
+          },
+          "completeness": {
+            "type": "integer",
+            "title": "Completeness"
+          },
+          "overall": {
+            "type": "integer",
+            "title": "Overall"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accuracy",
+          "fluency",
+          "completeness",
+          "overall"
+        ],
+        "title": "Scores"
+      },
+      "StandingOut": {
+        "properties": {
+          "cycle_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle Start"
+          },
+          "tenant_limit_ms": {
+            "type": "integer",
+            "title": "Tenant Limit Ms"
+          },
+          "tenant_used_ms": {
+            "type": "integer",
+            "title": "Tenant Used Ms"
+          },
+          "tenant_remaining_ms": {
+            "type": "integer",
+            "title": "Tenant Remaining Ms"
+          },
+          "student_limit_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Limit Ms"
+          },
+          "student_used_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Used Ms"
+          },
+          "student_remaining_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Remaining Ms"
+          },
+          "student_extra_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Student Extra Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cycle_start",
+          "tenant_limit_ms",
+          "tenant_used_ms",
+          "tenant_remaining_ms"
+        ],
+        "title": "StandingOut"
+      },
+      "StudentExtraIn": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "title": "StudentExtraIn"
+      },
+      "StudentLimitIn": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "maximum": 10000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minutes"
+        ],
+        "title": "StudentLimitIn"
+      },
+      "StudentStandingOut": {
+        "properties": {
+          "student_ref": {
+            "type": "string",
+            "title": "Student Ref"
+          },
+          "student_limit_ms": {
+            "type": "integer",
+            "title": "Student Limit Ms"
+          },
+          "student_used_ms": {
+            "type": "integer",
+            "title": "Student Used Ms"
+          },
+          "student_remaining_ms": {
+            "type": "integer",
+            "title": "Student Remaining Ms"
+          },
+          "student_extra_ms": {
+            "type": "integer",
+            "title": "Student Extra Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "student_ref",
+          "student_limit_ms",
+          "student_used_ms",
+          "student_remaining_ms",
+          "student_extra_ms"
+        ],
+        "title": "StudentStandingOut"
+      },
+      "StudentsStandingOut": {
+        "properties": {
+          "cycle_start": {
+            "type": "string",
+            "format": "date",
+            "title": "Cycle Start"
+          },
+          "tenant_limit_ms": {
+            "type": "integer",
+            "title": "Tenant Limit Ms"
+          },
+          "tenant_used_ms": {
+            "type": "integer",
+            "title": "Tenant Used Ms"
+          },
+          "tenant_remaining_ms": {
+            "type": "integer",
+            "title": "Tenant Remaining Ms"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/StudentStandingOut"
+            },
+            "type": "array",
+            "title": "Results"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cycle_start",
+          "tenant_limit_ms",
+          "tenant_used_ms",
+          "tenant_remaining_ms",
+          "results"
+        ],
+        "title": "StudentsStandingOut"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WordErrorOut": {
+        "properties": {
+          "word": {
+            "type": "string",
+            "title": "Word"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "mispronunciation",
+              "omission",
+              "insertion"
+            ],
+            "title": "Type"
+          },
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          }
+        },
+        "type": "object",
+        "required": [
+          "word",
+          "type",
+          "index"
+        ],
+        "title": "WordErrorOut"
+      }
+    },
+    "securitySchemes": {
+      "ApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Api-Key"
+      }
+    }
+  }
+}

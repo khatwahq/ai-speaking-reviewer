@@ -9,9 +9,14 @@ from speaking_reviewer.db import get_session
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
 from speaking_reviewer.storage import get_storage
 from tests.conftest import ADMIN
+from tests.providers.helpers import make_wav
 
 MIN = 60_000
-WAV = b"RIFF" + b"\x00" * 4 + b"WAVE" + b"\x00" * 92
+WAV = make_wav(lead_ms=0, tone_ms=20, trail_ms=0)
+
+
+def outcome(result=None, billed_ms=1000):
+    return jobs.Outcome(result or {}, billed_ms, ledger.Measurements())
 
 
 def submit(client, tenant, attempt="att-1", student="stu-1", **over):
@@ -111,10 +116,10 @@ def queued(client, tenant, db):
 
 
 def test_run_once_completes_a_job(db, queued):
-    assert jobs.run_once(db, lambda a: {"score": 90})
+    assert jobs.run_once(db, lambda a: outcome({"score": 90}))
     db.refresh(queued)
     assert queued.status == AssessmentStatus.DONE and queued.result == {"score": 90} and queued.completed_at
-    assert not jobs.run_once(db, lambda a: {})  # queue empty
+    assert not jobs.run_once(db, lambda a: outcome())  # queue empty
 
 
 def test_transient_error_retries_with_backoff_and_hides_the_error(client, tenant, db, queued):
@@ -130,7 +135,7 @@ def test_transient_error_retries_with_backoff_and_hides_the_error(client, tenant
     # the caller sees only "queued" (under review), not the provider error
     body = client.get(f"/v1/assessments/{queued.id}", headers=tenant["headers"]).json()
     assert body["status"] == "under_review" and body["error"] == ""
-    assert jobs.run_once(db, lambda a: {"ok": 1}, queued.next_run_at + timedelta(seconds=1))
+    assert jobs.run_once(db, lambda a: outcome({"ok": 1}), queued.next_run_at + timedelta(seconds=1))
     db.refresh(queued)
     assert queued.status == AssessmentStatus.DONE and queued.runs == 2
 
@@ -224,10 +229,10 @@ def test_a_reclaimed_worker_cannot_overwrite_the_new_run(db, other_db, queued, l
     later = start + jobs.LEASE + timedelta(seconds=1)
 
     def slow(a):  # while this run hangs past its lease, a second worker reclaims the job and finishes it
-        assert jobs.run_once(other_db, lambda b: {"winner": True}, later)
+        assert jobs.run_once(other_db, lambda b: outcome({"winner": True}), later)
         if late_error:
             raise late_error
-        return {"winner": False}
+        return outcome({"winner": False})
 
     assert jobs.run_once(db, slow, start)
     db.refresh(queued)
@@ -240,7 +245,7 @@ def test_a_stale_run_is_dropped_while_the_new_claim_is_still_processing(db, othe
 
     def slow(a):
         assert jobs.claim_next(other_db, start + jobs.LEASE + timedelta(seconds=1)) is not None
-        return {"stale": True}
+        return outcome({"stale": True})
 
     assert jobs.run_once(db, slow, start)
     db.refresh(queued)
@@ -304,7 +309,7 @@ def test_queued_attempts_reserve_student_time(client, tenant, db):
     client.put("/v1/students/stu-1/limit", json={"minutes": 1}, headers=tenant["headers"])
     assert [submit(client, tenant, attempt=f"a{i}").status_code for i in range(4)] == [202, 202, 429, 429]
     assert submit(client, tenant, attempt="a0").status_code == 202  # an accepted attempt is never refused
-    assert jobs.run_once(db, lambda a: {})  # finished (here without a charge): its reservation is released
+    assert jobs.run_once(db, lambda a: outcome(billed_ms=1))  # finished: the reservation gives way to the real charge
     assert submit(client, tenant, attempt="a9").status_code == 202
 
 

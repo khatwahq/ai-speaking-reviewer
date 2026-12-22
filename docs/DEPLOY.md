@@ -15,6 +15,11 @@ the panel host and from client servers.
 4. The `proxy` service (Caddy) gets the TLS certificate for `AISR_DOMAIN` by itself once the DNS record points here, caps
    request bodies at 2200 KiB (the API accepts 2 MiB of audio plus form overhead), sets HSTS and request timeouts, and answers `/admin/*` with 403 to every address not listed in `AISR_ADMIN_IPS` (the Control
    Plane). `/healthz` is the liveness probe. The API itself is not published.
+   The `/admin` allow-list works on the client address Caddy sees. Docker keeps it for IPv4 (the normal case: use an IPv4
+   address in `AISR_ADMIN_IPS` and an IPv4 `A` record). IPv6 traffic through Docker's userland proxy may arrive with a
+   Docker-internal address instead; then the Control Plane would be refused (403, the safe way to fail). Do not publish
+   an AAAA record, or turn the userland proxy off (`"userland-proxy": false` in Docker's `daemon.json`). Check once after
+   the first start: from the Control Plane host `GET /admin/tenants` must answer 401/200, from anywhere else 403.
 5. Create the first tenant from the Control Plane (or `POST /admin/tenants` with the admin key), then its API key.
 
 ## Operating notes

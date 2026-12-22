@@ -118,7 +118,7 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
         log.exception("assessment %s: unexpected error", job_id)
         _retry(db, job_id, claimed, counted, f"{type(exc).__name__}", now or _now())
     else:
-        _complete(db, job, claimed, outcome, now or _now())
+        _complete(db, job, claimed, counted, outcome, now or _now())
     return True
 
 
@@ -143,20 +143,28 @@ def _finalize(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> No
     db.commit()
 
 
-def _complete(db: Session, job: Assessment, claimed: int, outcome: Outcome, now: datetime) -> None:
+def _complete(db: Session, job: Assessment, claimed: int, counted: int, outcome: Outcome, now: datetime) -> None:
     """Store the result and charge the attempt in one transaction: never one without the other."""
-    if _write(db, job.id, claimed, status=AssessmentStatus.DONE, result=outcome.result, error="", completed_at=now):
-        ledger.charge(
-            db,
-            job.tenant_id,
-            job.student_ref,
-            job.attempt_id,
-            outcome.billed_ms,
-            outcome.measurements,
-            today=now.date(),
-            commit=False,
-        )
-    db.commit()
+    job_id, tenant_id, student_ref, attempt_id = job.id, job.tenant_id, job.student_ref, job.attempt_id
+    try:
+        if _write(db, job_id, claimed, status=AssessmentStatus.DONE, result=outcome.result, error="", completed_at=now):
+            ledger.charge(
+                db,
+                tenant_id,
+                student_ref,
+                attempt_id,
+                outcome.billed_ms,
+                outcome.measurements,
+                today=now.date(),
+                commit=False,
+            )
+        db.commit()
+    except Exception as exc:  # the ledger or the database failed: nothing was stored or charged (one transaction)
+        db.rollback()
+        log.exception("assessment %s: could not store the result and charge", job_id)
+        # Do not leave the job "processing" until the lease runs out: retry now, within MAX_RUNS. (A retry assesses the
+        # recording again, so the provider is paid twice; the customer is not: the charge is idempotent.)
+        _retry(db, job_id, claimed, counted, f"{type(exc).__name__} while charging", now)
 
 
 def _retry(db: Session, job_id: uuid.UUID, claimed: int, counted: int, error: str, now: datetime) -> None:

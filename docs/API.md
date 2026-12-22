@@ -7,7 +7,7 @@ For API customers (the LMS). The machine-readable schema is [openapi.json](opena
 - `student_ref` is your own opaque student id (`A-Z a-z 0-9 _ . : -`, 1 to 128). Never send a name, phone or email.
 - Durations are integer milliseconds (`*_ms`); request bodies take whole minutes.
 - Errors are `{"detail": ...}`: 401 missing, wrong or revoked key; 403 tenant suspended; 404 not found (also for
-  another tenant's data); 413 too large; 415 unsupported audio; 422 invalid input; 429 out of minutes.
+  another tenant's data); 413 too large (over 2 MB, or a recording longer than 32 s before the silence is trimmed); 415 unsupported audio; 422 invalid input; 429 out of minutes.
 
 ## Assessments
 ### `POST /v1/assessments` (multipart) -> 202

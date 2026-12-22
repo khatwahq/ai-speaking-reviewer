@@ -12,7 +12,15 @@ from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
-from speaking_reviewer.providers.audio import CHANNELS, SAMPLE_RATE, AudioError, decode_header
+from speaking_reviewer.providers.audio import (
+    CHANNELS,
+    MAX_SECONDS,
+    SAMPLE_RATE,
+    TOLERANCE_SECONDS,
+    AudioError,
+    decode_header,
+    duration_ms,
+)
 from speaking_reviewer.storage import get_storage
 
 router = APIRouter(prefix="/v1", tags=["assessments"])
@@ -101,6 +109,8 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         raise HTTPException(415, str(exc)) from None
     if (info.sample_rate, info.channels) != (SAMPLE_RATE, CHANNELS):
         raise HTTPException(415, "unsupported audio: send 16 kHz mono WAV")
+    if duration_ms(data) > (MAX_SECONDS + TOLERANCE_SECONDS) * 1000:  # same limit prepare_audio applies before trimming
+        raise HTTPException(413, f"recording longer than {MAX_SECONDS + TOLERANCE_SECONDS} s")
     # One submission per tenant at a time from here to the commit, so each preflight sees the jobs accepted before it.
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited

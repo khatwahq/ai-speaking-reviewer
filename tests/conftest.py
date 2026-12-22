@@ -1,0 +1,68 @@
+import os
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
+
+TEST_DB = os.environ.get(
+    "KHATWA_AI_TEST_DATABASE_URL", "postgresql+psycopg://khatwa_ai:khatwa_ai@localhost:5432/khatwa_ai_test"
+)
+os.environ["KHATWA_AI_DATABASE_URL"] = TEST_DB
+os.environ["KHATWA_AI_ADMIN_KEY"] = "test-admin-key"
+os.environ["KHATWA_AI_KEY_PEPPER"] = "test-pepper"
+
+from khatwa_ai.config import get_settings  # noqa: E402
+from khatwa_ai.db import get_session, reset_engine  # noqa: E402
+from khatwa_ai.main import app  # noqa: E402
+
+ADMIN = {"X-Admin-Key": "test-admin-key"}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _schema():
+    get_settings.cache_clear()
+    engine = create_engine(TEST_DB)
+    with engine.begin() as c:
+        c.execute(text("DROP SCHEMA public CASCADE"))
+        c.execute(text("CREATE SCHEMA public"))
+    command.upgrade(Config("alembic.ini"), "head")  # the migration itself is under test
+    yield
+    reset_engine()
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    yield
+    engine = create_engine(TEST_DB)
+    with engine.begin() as c:
+        c.execute(
+            text("TRUNCATE usage_ledger, extra_requests, student_limits, api_keys, tenants RESTART IDENTITY CASCADE")
+        )
+    engine.dispose()
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def db():
+    gen = get_session()
+    session = next(gen)
+    yield session
+    gen.close()
+
+
+@pytest.fixture
+def tenant(client):
+    r = client.post(
+        "/admin/tenants",
+        json={"slug": "acme", "name": "Acme", "pool_minutes": 100, "default_student_minutes": 20},
+        headers=ADMIN,
+    )
+    assert r.status_code == 201
+    key = client.post(f"/admin/tenants/{r.json()['id']}/keys", json={"label": "lms"}, headers=ADMIN).json()
+    return {"id": r.json()["id"], "key": key["key"], "headers": {"X-API-Key": key["key"]}}

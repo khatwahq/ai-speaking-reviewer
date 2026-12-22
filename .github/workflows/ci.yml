@@ -1,0 +1,60 @@
+# Required by convention: branch protection is not available on this plan, so a PR is merged only when every job is green.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PYTHON_VERSION: "3.13"
+jobs:
+  backend:
+    name: backend (ruff, migrations, tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: mirror.gcr.io/library/postgres:17-alpine
+        env:
+          POSTGRES_DB: khatwa_ai_test
+          POSTGRES_USER: khatwa_ai
+          POSTGRES_PASSWORD: ci-only-throwaway
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U khatwa_ai" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      KHATWA_AI_TEST_DATABASE_URL: postgresql+psycopg://khatwa_ai:ci-only-throwaway@localhost:5432/khatwa_ai_test
+      KHATWA_AI_DATABASE_URL: postgresql+psycopg://khatwa_ai:ci-only-throwaway@localhost:5432/khatwa_ai_test
+      KHATWA_AI_KEY_PEPPER: ci-only-pepper
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install --require-hashes -r requirements/dev.txt
+      - run: ruff check . && ruff format --check .
+      - name: Models match migrations
+        run: |
+          alembic upgrade head
+          alembic check
+      - run: pytest
+      - name: Dependency audit
+        run: pip-audit --require-hashes -r requirements/prod.txt
+  secret-scan:
+    name: secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -23,12 +23,25 @@ services:
   api:
     <<: *app
     ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
   worker:
     <<: *app
     command: ["python", "-m", "speaking_reviewer.worker"]
+    stop_grace_period: 60s  # SIGTERM lets the job in hand finish (a 30 s clip plus the provider call)
+    healthcheck:  # the worker touches its heartbeat file every few seconds
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/worker-heartbeat')<120 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully

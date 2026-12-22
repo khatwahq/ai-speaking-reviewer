@@ -1,9 +1,20 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from speaking_reviewer.api import admin, assessments, audio, quotas, tenant
 from speaking_reviewer.body_limit import BodyLimitMiddleware
+from speaking_reviewer.config import get_settings
 
-app = FastAPI(title="AI Speaking Reviewer", docs_url=None, redoc_url=None, openapi_url=None)
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    get_settings().require_secrets()  # the process refuses to start without its admin key and key pepper
+    yield
+
+
+app = FastAPI(title="AI Speaking Reviewer", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 app.add_middleware(BodyLimitMiddleware)
 app.include_router(admin.router)
 app.include_router(tenant.router)

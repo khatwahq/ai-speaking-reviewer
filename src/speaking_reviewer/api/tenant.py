@@ -50,7 +50,15 @@ def _is_same_request(req: ExtraRequest, body: schemas.ExtraRequestIn) -> bool:
     return req.note == body.note and req.pack_id == body.pack_id and body.minutes in (None, req.ms // MS_PER_MIN)
 
 
-@router.post("/extra-requests", response_model=schemas.ExtraRequestOut, status_code=201)
+@router.post(
+    "/extra-requests",
+    response_model=schemas.ExtraRequestOut,
+    status_code=201,
+    responses={
+        409: {"description": "The Idempotency-Key was already used with a different request"},
+        422: {"description": "Unknown pack_id, or minutes that do not match the pack"},
+    },
+)
 def request_extra(
     body: schemas.ExtraRequestIn,
     idempotency_key: schemas.IdempotencyKey = None,

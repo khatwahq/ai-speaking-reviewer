@@ -83,7 +83,7 @@ quotas and usage.
 | Call | Body / query | Answer |
 | --- | --- | --- |
 | `POST/GET /admin/tenants`, `GET/PATCH /admin/tenants/{id}` | name, status (`active`/`suspended`), `cycle_day` 1-31, `pool_minutes`, `default_student_minutes` | the tenant |
-| `POST/GET /admin/tenants/{id}/keys`, `DELETE .../keys/{key_id}` | | API keys; the plain key is shown once, only its hash is stored |
+| `POST/GET /admin/tenants/{id}/keys`, `DELETE .../keys/{key_id}` | `POST` takes `{label}` and an optional header `Idempotency-Key` | API keys; the plain key is shown once, only its hash is stored. A repeat of a `POST` with the same `Idempotency-Key` and label answers `200` with the key's metadata and **never the key value**; the same key with a different label is `409`. So a retried request cannot mint a second key, and a lost response needs a new `Idempotency-Key` (or a revoke and re-create) |
 | `GET /admin/tenants/{id}/standing`, `GET /admin/tenants/{id}/usage` | | pool standing; this cycle's attempts, billed ms, DeepSeek tokens, cost, storage |
 | `GET /admin/tenants/{id}/packs` | | `{version, currency, packs}` |
 | `PUT /admin/tenants/{id}/packs` | `{version, currency, packs:[{id, minutes, price_minor}]}` (max 20, unique ids) | the new list. `version` is the version being replaced (0 for the first write); a stale one is `409` (`stale version: current is N`), so two admins cannot overwrite each other |

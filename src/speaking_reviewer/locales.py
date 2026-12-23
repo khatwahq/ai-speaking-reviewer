@@ -62,9 +62,38 @@ LOCALES: dict[str, Locale] = {loc.code: loc for loc in _LOCALES}
 _BY_LOWER = {code.lower(): code for code in LOCALES}
 
 
+# A bare language code means its main locale. Where a language has several (pt, zh, ar, en) the choice is documented.
+BARE_LANGUAGE_DEFAULTS: dict[str, str] = {
+    "en": "en-US",
+    "fr": "fr-FR",
+    "de": "de-DE",
+    "es": "es-ES",
+    "ar": "ar-EG",
+    "pt": "pt-BR",
+    "zh": "zh-CN",
+    "ca": "ca-ES",
+    "da": "da-DK",
+    "nl": "nl-NL",
+    "fi": "fi-FI",
+    "hi": "hi-IN",
+    "it": "it-IT",
+    "ja": "ja-JP",
+    "ko": "ko-KR",
+    "ms": "ms-MY",
+    "nb": "nb-NO",
+    "pl": "pl-PL",
+    "ru": "ru-RU",
+    "sv": "sv-SE",
+    "ta": "ta-IN",
+    "th": "th-TH",
+    "vi": "vi-VN",
+}
+
+
 def canonical(value: str) -> str | None:
-    """The allowlisted spelling of `value` (case-insensitive), or None when it is not supported."""
-    return _BY_LOWER.get(value.strip().lower().replace("_", "-"))
+    """The allowlisted spelling of `value` (case-insensitive; a bare language like `fr` means fr-FR), else None."""
+    key = value.strip().lower().replace("_", "-")
+    return _BY_LOWER.get(key) or BARE_LANGUAGE_DEFAULTS.get(key)
 
 
 def language_name(code: str) -> str:

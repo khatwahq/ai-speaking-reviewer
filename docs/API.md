@@ -17,10 +17,14 @@ again returns the same job and charges nothing), `reference_text` (1 to 2000), `
 
 **Locale.** `locale` is a BCP-47 code from `GET /v1/locales` (the 33 locales Azure supports for pronunciation
 assessment: English, French, German, Spanish and more). It is matched case-insensitively and stored in its canonical
-form (`fr-fr` becomes `fr-FR`). Anything else is `422` with `detail: "unsupported_locale"` and nothing is queued or
+form (`fr-fr` becomes `fr-FR`). A bare language code means its main locale (`en` is `en-US`, `fr` is `fr-FR`, `de` is `de-DE`, `es` is `es-ES`, `ar` is
+`ar-EG`, `pt` is `pt-BR`, `zh` is `zh-CN`; `GET /v1/locales` lists the full set). Anything else is `422` with `detail: "unsupported_locale"` and nothing is queued or
 counted against quota. Choose it per question. The audio is recognised and scored in that language, and the Arabic
 feedback is written by a teacher of that language. The response and the later `GET` carry `locale`. The old field name
-`language` is still accepted (deprecated); if both are sent they must agree. Billing does not depend on the locale.
+`language` is still accepted (deprecated); if both are sent they must agree. Retrying an `attempt_id` with a different locale is `409` (`attempt_id reused with a
+different request`); a retry with the same locale, or one that omits it, returns the same job. Billing does not depend on the locale.
+
+409: `attempt_id` was already used with a different locale.
 
 429 `detail`: `tenant_quota_exceeded` or `student_quota_exceeded`.
 

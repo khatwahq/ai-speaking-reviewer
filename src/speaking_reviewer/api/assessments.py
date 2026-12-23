@@ -89,7 +89,19 @@ def _locale(locale: str | None, language: str | None) -> str:
     return code
 
 
-@router.post("/assessments", response_model=AssessmentOut, status_code=202)
+def _same_attempt(existing: Assessment, chosen: str | None) -> AssessmentOut:
+    """A repeat of an attempt_id is the same job, unless it names a different locale (then it is another request)."""
+    if chosen is not None and chosen != existing.language:
+        raise HTTPException(409, "attempt_id reused with a different request")
+    return _out(existing)
+
+
+@router.post(
+    "/assessments",
+    response_model=AssessmentOut,
+    status_code=202,
+    responses={409: {"description": "attempt_id was already used with a different locale"}},
+)
 def submit(  # sync: it may wait on the tenant row lock, which must not block the event loop
     audio: Annotated[UploadFile, File()],
     student_ref: Ref,
@@ -102,10 +114,11 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     db: Session = Depends(get_session),
 ):
     chosen = _locale(locale, language)
+    explicit = chosen if (locale or language) else None  # an omitted locale makes no claim on a retry
     same_attempt = select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
     existing = db.scalar(same_attempt)
     if existing is not None:  # the LMS retried the same attempt: same job, nothing stored or charged again
-        return _out(existing)
+        return _same_attempt(existing, explicit)
     try:
         parsed = json.loads(criteria)
     except ValueError:
@@ -134,7 +147,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited
     if existing is not None:
-        return _out(existing)
+        return _same_attempt(existing, explicit)
     try:  # preflight: a NEW attempt needs time left. (Already-assessed attempts are never refused later.)
         ledger.check(db, tenant, student_ref, 1)
     except ledger.QuotaError as exc:

@@ -329,6 +329,9 @@
               }
             }
           },
+          "409": {
+            "description": "attempt_id was already used with a different locale"
+          },
           "422": {
             "description": "Validation Error",
             "content": {

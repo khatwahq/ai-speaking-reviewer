@@ -30,7 +30,7 @@ def test_allowlist_is_azures_pronunciation_assessment_list():
 
 def test_canonical_is_case_insensitive_and_strict():
     assert locales.canonical("fr-fr") == "fr-FR" and locales.canonical(" EN_gb ") == "en-GB"
-    assert locales.canonical("xx-XX") is None and locales.canonical("fr") is None and locales.canonical("") is None
+    assert locales.canonical("xx-XX") is None and locales.canonical("xx") is None and locales.canonical("") is None
 
 
 def test_locales_endpoint_lists_the_allowlist(client, tenant):
@@ -54,7 +54,7 @@ def test_supported_locale_is_stored_canonicalised_and_returned(client, tenant, d
     assert client.get(f"/v1/assessments/{r.json()['id']}", headers=tenant["headers"]).json()["locale"] == "fr-FR"
 
 
-@pytest.mark.parametrize("bad", ["xx-XX", "fr", "klingon", "en-US; DROP", "fr-FR " + "x" * 40])
+@pytest.mark.parametrize("bad", ["xx-XX", "xx", "klingon", "en-US; DROP", "fr-FR " + "x" * 40])
 def test_unsupported_locale_is_422_and_holds_no_quota(client, tenant, db, bad):
     r = submit(client, tenant, locale=bad)
     assert r.status_code == 422
@@ -140,3 +140,35 @@ def test_deepseek_gets_the_language_and_the_prompt_stays_constant():
 
 def test_unknown_stored_locale_still_runs():
     assert locales.language_name("fr-FR") == "French" and locales.language_name("xx-XX") == "xx-XX"
+
+
+def test_bare_language_means_its_main_locale(client, tenant):
+    assert (
+        locales.canonical("FR") == "fr-FR" and locales.canonical("en") == "en-US" and locales.canonical("pt") == "pt-BR"
+    )
+    assert set(locales.BARE_LANGUAGE_DEFAULTS.values()) <= set(locales.LOCALES)
+    assert submit(client, tenant, "a", locale="de").json()["locale"] == "de-DE"
+
+
+def test_same_attempt_with_a_different_locale_is_409(client, tenant, db):
+    first = submit(client, tenant, locale="fr-FR")
+    assert first.status_code == 202
+    clash = submit(client, tenant, locale="de-DE")
+    assert clash.status_code == 409 and clash.json()["detail"] == "attempt_id reused with a different request"
+    assert db.query(Assessment).count() == 1
+    assert db.get(Assessment, uuid.UUID(first.json()["id"])).language == "fr-FR"
+
+
+def test_same_attempt_with_the_same_locale_is_the_same_job(client, tenant, db):
+    a = submit(client, tenant, locale="fr-FR").json()
+    for same in ("fr-FR", "fr-fr", "fr"):
+        again = submit(client, tenant, locale=same)
+        assert again.status_code == 202 and again.json()["id"] == a["id"]
+    assert submit(client, tenant).json()["id"] == a["id"]  # a retry that omits the locale makes no claim
+    assert db.query(Assessment).count() == 1
+
+
+def test_a_default_locale_job_retried_with_another_locale_is_409(client, tenant):
+    a = submit(client, tenant).json()
+    assert a["locale"] == "en-US"
+    assert submit(client, tenant, locale="en-GB").status_code == 409

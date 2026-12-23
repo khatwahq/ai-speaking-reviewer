@@ -146,3 +146,14 @@ class UsageSummary(BaseModel):
     deepseek_tokens_out: int
     cost_micro_usd: int
     storage_bytes: int
+
+
+class LocaleOut(BaseModel):
+    locale: str  # BCP-47 code to send as `locale`
+    language: str  # English name of the language
+    label: str  # for a dropdown, e.g. "French (France)"
+
+
+class LocalesOut(BaseModel):
+    default: str
+    locales: list[LocaleOut]

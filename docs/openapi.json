@@ -41,6 +41,38 @@
         }
       }
     },
+    "/v1/locales": {
+      "get": {
+        "tags": [
+          "tenant"
+        ],
+        "summary": "List Locales",
+        "description": "The locales a question can be assessed in: send one as `locale` on POST /v1/assessments.",
+        "operationId": "list_locales_v1_locales_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/quota": {
       "get": {
         "tags": [
@@ -586,6 +618,10 @@
             ],
             "title": "Status"
           },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
           "scores": {
             "anyOf": [
               {
@@ -647,7 +683,8 @@
         "required": [
           "id",
           "attempt_id",
-          "status"
+          "status",
+          "locale"
         ],
         "title": "AssessmentOut"
       },
@@ -679,12 +716,30 @@
             "minLength": 1,
             "title": "Reference Text"
           },
+          "locale": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          },
           "language": {
-            "type": "string",
-            "maxLength": 16,
-            "pattern": "^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$",
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Language",
-            "default": "en-US"
+            "deprecated": true
           },
           "criteria": {
             "type": "string",
@@ -881,6 +936,50 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LocaleOut": {
+        "properties": {
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "locale",
+          "language",
+          "label"
+        ],
+        "title": "LocaleOut"
+      },
+      "LocalesOut": {
+        "properties": {
+          "default": {
+            "type": "string",
+            "title": "Default"
+          },
+          "locales": {
+            "items": {
+              "$ref": "#/components/schemas/LocaleOut"
+            },
+            "type": "array",
+            "title": "Locales"
+          }
+        },
+        "type": "object",
+        "required": [
+          "default",
+          "locales"
+        ],
+        "title": "LocalesOut"
       },
       "Pack": {
         "properties": {

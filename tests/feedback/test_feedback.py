@@ -71,12 +71,12 @@ def test_user_message_has_no_transcript_or_spoken_extras():
     raw = build_user_message(data)
     assert "Zelda" not in raw and "my name" not in raw
     msg = json.loads(raw)
-    assert set(msg) == {"accuracy", "fluency", "completeness", "reference_text", "word_errors"}
+    assert set(msg) == {"accuracy", "fluency", "completeness", "target_language", "reference_text", "word_errors"}
     assert msg["word_errors"] == [{"word": "river", "error_type": "omission", "accuracy": 0}]
 
 
-def test_prompt_is_english_teacher_writing_arabic():
-    assert "مدرّس لغة إنجليزية" in SYSTEM_PROMPT and "مدرّس لغة عربية" not in SYSTEM_PROMPT
+def test_prompt_is_a_teacher_of_the_target_language_writing_arabic():
+    assert "target_language" in SYSTEM_PROMPT and "مدرّس لغة عربية" not in SYSTEM_PROMPT
     assert "اكتب التقييم باللغة العربية" in SYSTEM_PROMPT
 
 

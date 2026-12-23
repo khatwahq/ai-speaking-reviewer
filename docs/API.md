@@ -12,10 +12,25 @@ For API customers (the LMS). The machine-readable schema is [openapi.json](opena
 ## Assessments
 ### `POST /v1/assessments` (multipart) -> 202
 Fields: `audio` (WAV PCM16, 16 kHz, mono, at most 2 MiB), `student_ref`, `attempt_id` (your idempotency key: sending it
-again returns the same job and charges nothing), `reference_text` (1 to 2000), `language` (default `en-US`),
+again returns the same job and charges nothing), `reference_text` (1 to 2000), `locale` (the language the question is assessed in; default `en-US`; see below),
 `criteria` (a JSON object as a string).
 
+**Locale.** `locale` is a BCP-47 code from `GET /v1/locales` (the 33 locales Azure supports for pronunciation
+assessment: English, French, German, Spanish and more). It is matched case-insensitively and stored in its canonical
+form (`fr-fr` becomes `fr-FR`). A bare language code means its main locale (`en` is `en-US`, `fr` is `fr-FR`, `de` is `de-DE`, `es` is `es-ES`, `ar` is
+`ar-EG`, `pt` is `pt-BR`, `zh` is `zh-CN`; `GET /v1/locales` lists the full set). Anything else is `422` with `detail: "unsupported_locale"` and nothing is queued or
+counted against quota. Choose it per question. The audio is recognised and scored in that language, and the Arabic
+feedback is written by a teacher of that language. The response and the later `GET` carry `locale`. The old field name
+`language` is still accepted (deprecated); if both are sent they must agree. Retrying an `attempt_id` with a different locale is `409` (`attempt_id reused with a
+different request`); a retry with the same locale, or one that omits it, returns the same job. Billing does not depend on the locale.
+
+409: `attempt_id` was already used with a different locale.
+
 429 `detail`: `tenant_quota_exceeded` or `student_quota_exceeded`.
+
+### `GET /v1/locales`
+`{default, locales: [{locale, language, label}]}`: the allowlist for a dropdown (`label` is e.g. `French (France)`).
+The academy's languages (en-US, en-GB, fr-FR, de-DE, es-ES) come first.
 
 ### `GET /v1/assessments/{id}`
 `{id, attempt_id, status, result, error}`. `status`:

@@ -22,6 +22,7 @@ class FeedbackInput:
     reference_text: str
     word_errors: list[WordError] = field(default_factory=list)
     phoneme_errors: list[str] = field(default_factory=list)
+    target_language: str = "English"  # the language being assessed; the feedback itself is always Arabic
 
 
 @dataclass(frozen=True)

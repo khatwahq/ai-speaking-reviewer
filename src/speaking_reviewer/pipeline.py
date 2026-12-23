@@ -7,6 +7,7 @@ transcript for the tenant; feedback.deepseek never sends it out.
 from speaking_reviewer import jobs, ledger
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
+from speaking_reviewer.locales import language_name
 from speaking_reviewer.models import Assessment
 from speaking_reviewer.providers import (
     AssessmentResult,
@@ -73,6 +74,7 @@ class AssessmentPipeline:
                 completeness=result.completeness,
                 transcript=result.transcript,
                 reference_text=job.reference_text,
+                target_language=language_name(job.language),
                 word_errors=[e for e, _ in errors],
             ),
             self.feedback_client,

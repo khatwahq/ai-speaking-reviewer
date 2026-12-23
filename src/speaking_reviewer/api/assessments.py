@@ -11,6 +11,7 @@ from speaking_reviewer import ledger
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
+from speaking_reviewer.locales import DEFAULT_LOCALE, canonical
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
 from speaking_reviewer.providers.audio import (
     CHANNELS,
@@ -46,6 +47,7 @@ class AssessmentOut(BaseModel):
     id: uuid.UUID
     attempt_id: str
     status: Literal["queued", "under_review", "done", "failed"]
+    locale: str  # BCP-47, as submitted (en-US when it was left out)
     # Null (word_errors empty) until status is "done".
     scores: Scores | None = None
     word_errors: list[WordErrorOut] = []
@@ -68,25 +70,55 @@ def _out(a: Assessment) -> AssessmentOut:
         id=a.id,
         attempt_id=a.attempt_id,
         status=status,
+        locale=a.language,
         error=a.error if a.status == AssessmentStatus.FAILED else "",
     )
 
 
-@router.post("/assessments", response_model=AssessmentOut, status_code=202)
+def _locale(locale: str | None, language: str | None) -> str:
+    """The allowlisted locale of a submission: `locale`, else the old `language` field, else the default."""
+    given = [v for v in (locale, language) if v not in (None, "")]
+    chosen = {canonical(v) or v for v in given}
+    if len(chosen) > 1:
+        raise HTTPException(422, "unsupported_locale: locale and language disagree")
+    if not given:
+        return DEFAULT_LOCALE
+    code = canonical(given[0])
+    if code is None:
+        raise HTTPException(422, "unsupported_locale")
+    return code
+
+
+def _same_attempt(existing: Assessment, chosen: str | None) -> AssessmentOut:
+    """A repeat of an attempt_id is the same job, unless it names a different locale (then it is another request)."""
+    if chosen is not None and chosen != existing.language:
+        raise HTTPException(409, "attempt_id reused with a different request")
+    return _out(existing)
+
+
+@router.post(
+    "/assessments",
+    response_model=AssessmentOut,
+    status_code=202,
+    responses={409: {"description": "attempt_id was already used with a different locale"}},
+)
 def submit(  # sync: it may wait on the tenant row lock, which must not block the event loop
     audio: Annotated[UploadFile, File()],
     student_ref: Ref,
     attempt_id: Ref,
     reference_text: Annotated[str, Form(min_length=1, max_length=2000)],
-    language: Annotated[str, Form(max_length=16, pattern=r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})?$")] = "en-US",
+    locale: Annotated[str | None, Form(max_length=32)] = None,
+    language: Annotated[str | None, Form(max_length=32, deprecated=True)] = None,  # old name of `locale`
     criteria: Annotated[str, Form(max_length=4000)] = "{}",
     tenant: Tenant = Depends(current_tenant),
     db: Session = Depends(get_session),
 ):
+    chosen = _locale(locale, language)
+    explicit = chosen if (locale or language) else None  # an omitted locale makes no claim on a retry
     same_attempt = select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
     existing = db.scalar(same_attempt)
     if existing is not None:  # the LMS retried the same attempt: same job, nothing stored or charged again
-        return _out(existing)
+        return _same_attempt(existing, explicit)
     try:
         parsed = json.loads(criteria)
     except ValueError:
@@ -115,7 +147,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited
     if existing is not None:
-        return _out(existing)
+        return _same_attempt(existing, explicit)
     try:  # preflight: a NEW attempt needs time left. (Already-assessed attempts are never refused later.)
         ledger.check(db, tenant, student_ref, 1)
     except ledger.QuotaError as exc:
@@ -128,7 +160,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         student_ref=student_ref,
         attempt_id=attempt_id,
         reference_text=reference_text,
-        language=language,
+        language=chosen,  # the column keeps its old name; it holds the locale
         criteria=parsed,
         audio_path=path,
         audio_bytes=len(data),

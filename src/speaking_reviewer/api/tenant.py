@@ -9,11 +9,23 @@ from speaking_reviewer.api import schemas
 from speaking_reviewer.api.admin import MS_PER_MIN, _standing_out
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.db import get_session
+from speaking_reviewer.locales import DEFAULT_LOCALE, LOCALES
 from speaking_reviewer.models import ExtraRequest, StudentLimit, Tenant, TenantPacks
 
 router = APIRouter(prefix="/v1", tags=["tenant"])
 
 StudentRef = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.:-]+$")]
+
+
+@router.get("/locales", response_model=schemas.LocalesOut)
+def list_locales(tenant: Tenant = Depends(current_tenant)):
+    """The locales a question can be assessed in: send one as `locale` on POST /v1/assessments."""
+    return schemas.LocalesOut(
+        default=DEFAULT_LOCALE,
+        locales=[
+            schemas.LocaleOut(locale=loc.code, language=loc.language, label=loc.label) for loc in LOCALES.values()
+        ],
+    )
 
 
 @router.get("/quota", response_model=schemas.StandingOut)

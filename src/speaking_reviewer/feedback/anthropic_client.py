@@ -5,6 +5,7 @@ import math
 
 import anthropic
 
+from ..health import http_code
 from .deepseek import FeedbackError
 from .models import FeedbackInput, FeedbackResult
 from .prompt import SYSTEM_PROMPT, build_user_message
@@ -16,6 +17,8 @@ log = logging.getLogger(__name__)
 
 
 class AnthropicFeedbackClient:
+    name = "anthropic"
+
     def __init__(
         self,
         api_key: str,
@@ -48,34 +51,47 @@ class AnthropicFeedbackClient:
             settings.anthropic_price_cache_write_micro_usd,
         )
 
+    def ping(self) -> None:
+        """The smallest real call (one output token) with the same key, model and parameters."""
+        self._create("ping", 1)
+
     def generate(self, data: FeedbackInput) -> FeedbackResult:
+        resp = self._create(build_user_message(data), MAX_TOKENS)
+        if resp.stop_reason == "refusal":
+            raise FeedbackError("refused", "refused")
         try:
-            resp = self._sdk.messages.create(
-                model=self._model,
-                max_tokens=MAX_TOKENS,
-                # The constant prompt first and marked cacheable (it only caches once it is long enough for the model).
-                system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
-                messages=[{"role": "user", "content": build_user_message(data)}],
-                thinking={"type": "disabled"},  # a short reply: no hidden reasoning to wait for or pay for
-                output_config={"effort": "low"},
-            )
-            if resp.stop_reason == "refusal":
-                raise FeedbackError("refused")
-            if resp.stop_reason == "max_tokens":
-                # Cut off: the JSON is probably unfinished and the service will use the template text.
-                log.warning("anthropic feedback reply cut at max_tokens (%s output tokens)", resp.usage.output_tokens)
             u = resp.usage
             read = int(getattr(u, "cache_read_input_tokens", 0) or 0)
             write = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
             fresh = int(u.input_tokens or 0)
             out = int(u.output_tokens or 0)
             text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
-        except FeedbackError:
-            raise
+        except Exception as exc:
+            raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}", "bad_reply") from None
+        if resp.stop_reason == "max_tokens":
+            # Cut off: the JSON is probably unfinished and the service will use the template text.
+            log.warning("anthropic feedback reply cut at max_tokens (%s output tokens)", out)
+        p_in, p_out, p_read, p_write = self._prices
+        cost = math.ceil((fresh * p_in + write * p_write + read * p_read + out * p_out) / _PER_MILLION)
+        return FeedbackResult(text, "anthropic", read, fresh + write, out, cost, "anthropic")
+
+    def _create(self, user_message: str, max_tokens: int):
+        try:
+            resp = self._sdk.messages.create(
+                model=self._model,
+                max_tokens=max_tokens,
+                # The constant prompt first and marked cacheable (it only caches once it is long enough for the model).
+                system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
+                messages=[{"role": "user", "content": user_message}],
+                thinking={"type": "disabled"},  # a short reply: no hidden reasoning to wait for or pay for
+                output_config={"effort": "low"},
+            )
+            _ = resp.stop_reason, resp.usage  # a reply that is not a message at all fails here
+            return resp
         except anthropic.APIStatusError as exc:
-            if exc.status_code in (400, 401, 403, 404, 422):
-                # The request itself was refused (a bad parameter, a bad key, a wrong model name): it will fail on
-                # EVERY attempt, so say so loudly instead of silently falling back forever.
+            if exc.status_code in (400, 401, 402, 403, 404, 422):
+                # The request itself was refused (a bad parameter, a bad key, a wrong model name, no credit): it will
+                # fail on EVERY attempt, so say so loudly instead of silently falling back forever.
                 log.critical(
                     "OPS_ALERT anthropic feedback request rejected: HTTP %s %s (model %s): %s",
                     exc.status_code,
@@ -83,9 +99,11 @@ class AnthropicFeedbackClient:
                     self._model,
                     str(getattr(exc, "message", ""))[:300],  # Anthropic's own error text; it never echoes the key
                 )
-            raise FeedbackError(f"Anthropic HTTP {exc.status_code} {type(exc).__name__}") from None
+            raise FeedbackError(
+                f"Anthropic HTTP {exc.status_code} {type(exc).__name__}", http_code(exc.status_code)
+            ) from None
         except Exception as exc:  # timeouts, network errors and anything odd; never carry the key
-            raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}") from None
-        p_in, p_out, p_read, p_write = self._prices
-        cost = math.ceil((fresh * p_in + write * p_write + read * p_read + out * p_out) / _PER_MILLION)
-        return FeedbackResult(text, "anthropic", read, fresh + write, out, cost, "anthropic")
+            code = "bad_reply"
+            if isinstance(exc, anthropic.APIConnectionError):
+                code = "timeout" if isinstance(exc, anthropic.APITimeoutError) else "network"
+            raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}", code) from None

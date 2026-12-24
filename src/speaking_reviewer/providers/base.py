@@ -5,7 +5,11 @@ from typing import Protocol, runtime_checkable
 
 
 class ProviderError(Exception):
-    """Base class for provider failures."""
+    """Base class for provider failures. `code` (health.py) = what went wrong at the provider; None: not its fault."""
+
+    def __init__(self, message: str = "", code: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class ProviderTransientError(ProviderError):

@@ -7,6 +7,7 @@ import math
 
 import httpx
 
+from ..health import http_code
 from .models import FeedbackInput, FeedbackResult
 from .prompt import MAX_TOKENS, SYSTEM_PROMPT, build_user_message
 
@@ -14,7 +15,11 @@ log = logging.getLogger(__name__)
 
 
 class FeedbackError(Exception):
-    """Any failure talking to a feedback provider. Messages never contain an API key."""
+    """Any failure talking to a feedback provider. Messages never contain an API key; `code` is one of health.py's."""
+
+    def __init__(self, message: str = "", code: str = "error") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 _PER_MILLION = 1_000_000
@@ -28,6 +33,8 @@ def compute_cost_micro_usd(
 
 
 class DeepSeekFeedbackClient:
+    name = "deepseek"
+
     def __init__(
         self,
         api_key: str,
@@ -62,14 +69,36 @@ class DeepSeekFeedbackClient:
             settings.deepseek_price_output_micro_usd,
         )
 
+    def ping(self) -> None:
+        """The smallest real call (one output token) with the same key, model and parameters."""
+        self._post("ping", 1)
+
     def generate(self, data: FeedbackInput) -> FeedbackResult:
+        body = self._post(build_user_message(data), MAX_TOKENS)
+        try:
+            usage = body.get("usage") or {}
+            cached = int(usage.get("prompt_cache_hit_tokens") or 0)
+            uncached = int(usage.get("prompt_cache_miss_tokens") or 0)
+            out = int(usage.get("completion_tokens") or 0)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", "bad_reply") from None
+        try:
+            if body["choices"][0].get("finish_reason") == "length":
+                log.warning("deepseek feedback reply cut at max_tokens (%s output tokens)", out)
+            text = str(body["choices"][0]["message"]["content"] or "").strip()
+        except (AttributeError, KeyError, IndexError, TypeError):
+            text = ""  # still billed: the service rejects it and keeps the usage
+        cost = compute_cost_micro_usd(cached, uncached, out, *self._prices)
+        return FeedbackResult(text, "deepseek", cached, uncached, out, cost, "deepseek")
+
+    def _post(self, user_message: str, max_tokens: int) -> dict:
         payload = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": build_user_message(data)},
+                {"role": "user", "content": user_message},
             ],
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": max_tokens,
             "temperature": 0.7,
             # Thinking is on by default: slower, billed as output, and it ignores temperature.
             "thinking": {"type": "disabled"},
@@ -80,18 +109,12 @@ class DeepSeekFeedbackClient:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as http:
                 resp = http.post(self._url, json=payload, headers={"Authorization": f"Bearer {self._api_key}"})
             resp.raise_for_status()
-            body = resp.json()
-            usage = body.get("usage") or {}
-            cached = int(usage.get("prompt_cache_hit_tokens") or 0)
-            uncached = int(usage.get("prompt_cache_miss_tokens") or 0)
-            out = int(usage.get("completion_tokens") or 0)
-            try:
-                if body["choices"][0].get("finish_reason") == "length":
-                    log.warning("deepseek feedback reply cut at max_tokens (%s output tokens)", out)
-                text = str(body["choices"][0]["message"]["content"] or "").strip()
-            except (KeyError, IndexError, TypeError):
-                text = ""  # still billed: the service rejects it and keeps the usage
+            return resp.json()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            raise FeedbackError(f"DeepSeek HTTP {status}", http_code(status)) from None
         except Exception as exc:
-            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}") from None
-        cost = compute_cost_micro_usd(cached, uncached, out, *self._prices)
-        return FeedbackResult(text, "deepseek", cached, uncached, out, cost, "deepseek")
+            code = "timeout" if isinstance(exc, httpx.TimeoutException) else "bad_reply"
+            if isinstance(exc, httpx.TransportError) and code != "timeout":
+                code = "network"
+            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", code) from None

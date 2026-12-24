@@ -5,7 +5,7 @@ import signal
 import threading
 from pathlib import Path
 
-from speaking_reviewer import jobs
+from speaking_reviewer import health, jobs
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.pipeline import AssessmentPipeline
@@ -40,7 +40,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     get_settings().require_secrets()
     # Built once, so a missing provider setting stops the worker here instead of failing every queued attempt.
-    pipeline = AssessmentPipeline(get_provider(), get_storage())
+    pipeline = AssessmentPipeline(get_provider(), get_storage(), observe=health.record)
     stop = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())

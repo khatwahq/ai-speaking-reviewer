@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from speaking_reviewer.api import admin, assessments, audio, billing, quotas, tenant
+from speaking_reviewer.api import admin, assessments, audio, billing, provider_admin, quotas, tenant
 from speaking_reviewer.body_limit import BodyLimitMiddleware
 from speaking_reviewer.config import get_settings
 
@@ -18,6 +18,7 @@ app = FastAPI(title="AI Speaking Reviewer", docs_url=None, redoc_url=None, opena
 app.add_middleware(BodyLimitMiddleware)
 app.include_router(admin.router)
 app.include_router(billing.admin_router)
+app.include_router(provider_admin.router)
 app.include_router(billing.tenant_router)
 app.include_router(tenant.router)
 app.include_router(assessments.router)

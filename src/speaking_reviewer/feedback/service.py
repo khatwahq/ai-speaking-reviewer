@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Protocol
 
 from ..config import Settings, get_settings
+from ..health import Observer, ignore
 from .anthropic_client import AnthropicFeedbackClient
 from .deepseek import DeepSeekFeedbackClient, FeedbackError
 from .models import FeedbackInput, FeedbackResult
@@ -35,21 +36,26 @@ class FeedbackChain:
     tenant is never billed for two providers on one attempt. Raises FeedbackError when every provider failed.
     """
 
-    def __init__(self, clients: list[FeedbackClient]) -> None:
+    def __init__(self, clients: list[FeedbackClient], observe: Observer = ignore) -> None:
         self.clients = clients
+        self.observe = observe  # told the outcome of every call
 
     def generate(self, data: FeedbackInput) -> FeedbackResult:
         for client in self.clients:
             try:
-                return client.generate(data)
+                result = client.generate(data)
             except Exception as exc:
+                self.observe(getattr(client, "name", ""), getattr(exc, "code", None) or "error")
                 # FeedbackError text is written by our clients and never holds a key; others show their class only.
                 why = str(exc) if isinstance(exc, FeedbackError) else type(exc).__name__
                 log.warning("feedback: %s failed (%s), trying the next provider", type(client).__name__, why)
+                continue
+            self.observe(getattr(client, "name", ""), None)
+            return result
         raise FeedbackError("every feedback provider failed")
 
 
-def build_chain(settings: Settings) -> FeedbackClient | None:
+def build_chain(settings: Settings, observe: Observer = ignore) -> FeedbackClient | None:
     """The configured providers that have a key, in order. None = nothing to call, use the template."""
     builders = {"anthropic": AnthropicFeedbackClient.from_settings, "deepseek": DeepSeekFeedbackClient.from_settings}
     clients = []
@@ -59,7 +65,7 @@ def build_chain(settings: Settings) -> FeedbackClient | None:
         client = builders[name](settings)
         if client is not None:
             clients.append(client)
-    return FeedbackChain(clients) if clients else None
+    return FeedbackChain(clients, observe) if clients else None
 
 
 MAX_EXPLANATION_CHARS = 100  # the prompt asks for 80; a longer one is not a one-liner and is replaced
@@ -129,11 +135,13 @@ def finalize(data: FeedbackInput, result: FeedbackResult) -> FeedbackResult:
     return result
 
 
-def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None) -> FeedbackResult:
+def generate_feedback(
+    data: FeedbackInput, client: FeedbackClient | None = None, observe: Observer = ignore
+) -> FeedbackResult:
     """Never raises: any failure or unusable model output falls back to the template."""
     try:
         if client is None:
-            client = build_chain(get_settings())
+            client = build_chain(get_settings(), observe)
         if client is None:
             return _template(data)
         return finalize(data, client.generate(data))

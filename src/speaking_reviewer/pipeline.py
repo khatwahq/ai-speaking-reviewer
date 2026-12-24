@@ -7,12 +7,14 @@ transcript for the tenant; feedback.deepseek never sends it out.
 from speaking_reviewer import jobs, ledger
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
+from speaking_reviewer.health import Observer, ignore
 from speaking_reviewer.locales import language_name
 from speaking_reviewer.models import Assessment
 from speaking_reviewer.providers import (
     AssessmentResult,
     Provider,
     ProviderAuthError,
+    ProviderError,
     ProviderPermanentError,
     ProviderTransientError,
 )
@@ -51,15 +53,33 @@ def scores(result: AssessmentResult) -> dict[str, int]:
 
 
 class AssessmentPipeline:
-    def __init__(self, provider: Provider, storage: AudioStorage, feedback_client: FeedbackClient | None = None):
+    def __init__(
+        self,
+        provider: Provider,
+        storage: AudioStorage,
+        feedback_client: FeedbackClient | None = None,
+        observe: Observer = ignore,  # told the outcome of every provider call (the worker records it)
+    ):
+        self.observe = observe
         self.provider = provider
         self.storage = storage
         self.feedback_client = feedback_client  # None: built from the settings (template only without a key)
 
+    def _assess(self, audio: bytes, job: Assessment) -> AssessmentResult:
+        name = "azure_speech" if self.provider.name == "azure" else self.provider.name
+        try:
+            result = self.provider.assess(audio, "wav", job.reference_text, job.language)
+        except ProviderError as exc:
+            if exc.code is not None:  # None: the recording was unusable, which says nothing about the provider
+                self.observe(name, exc.code)
+            raise
+        self.observe(name, None)
+        return result
+
     def __call__(self, job: Assessment) -> jobs.Outcome:
         audio = self.storage.read(job.audio_path)
         try:
-            result = self.provider.assess(audio, "wav", job.reference_text, job.language)
+            result = self._assess(audio, job)
         except ProviderAuthError as exc:  # before its base class, ProviderTransientError
             raise jobs.PipelineBlocked(str(exc)) from None
         except ProviderTransientError as exc:
@@ -78,6 +98,7 @@ class AssessmentPipeline:
                 word_errors=[e for e, _ in errors],
             ),
             self.feedback_client,
+            self.observe,
         )
         paid = feedback.provider or feedback.source
         ds = paid == "deepseek"  # the old deepseek_* columns keep meaning "DeepSeek attempts only"

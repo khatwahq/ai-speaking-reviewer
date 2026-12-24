@@ -193,6 +193,18 @@ class UsageEntry(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class ProviderHealth(Base):
+    """Last outcome of the real calls to one outside provider (see health.py). One row per provider."""
+
+    __tablename__ = "provider_health"
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)  # azure_speech / anthropic / deepseek
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(String(32))
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AssessmentStatus(enum.StrEnum):
     QUEUED = "queued"  # waiting (also: waiting for a retry after a provider problem)
     PROCESSING = "processing"

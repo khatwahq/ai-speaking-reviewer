@@ -40,8 +40,8 @@ def _clean():
     with engine.begin() as c:
         c.execute(
             text(
-                "TRUNCATE assessments, usage_ledger, extra_requests, student_limits, api_keys, tenants "
-                "RESTART IDENTITY CASCADE"
+                "TRUNCATE provider_health, assessments, usage_ledger, extra_requests, student_limits, api_keys, "
+                "tenants RESTART IDENTITY CASCADE"
             )
         )
     engine.dispose()

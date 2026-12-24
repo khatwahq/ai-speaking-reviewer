@@ -1,11 +1,14 @@
 """Azure Speech Pronunciation Assessment via the short-audio REST endpoint."""
 
 import base64
+import io
 import json
 import logging
+import wave
 
 import httpx
 
+from speaking_reviewer.health import http_code
 from speaking_reviewer.providers.audio import AudioError, decode_header, prepare_audio
 from speaking_reviewer.providers.base import (
     AssessmentResult,
@@ -62,6 +65,19 @@ class AzurePronunciationProvider:
             clip, clip_ms = prepare_audio(audio)
         except AudioError as exc:
             raise ProviderPermanentError(f"invalid audio: {exc}") from None
+        return self._parse(self._post(clip, reference_text, language), clip_ms)
+
+    def ping(self) -> None:
+        """The smallest real call: one second of silence, with the same key, region and assessment settings."""
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16_000)
+            w.writeframes(bytes(32_000))
+        self._post(buf.getvalue(), "hello", "en-US")  # any answer proves it; "nothing recognised" is expected
+
+    def _post(self, clip: bytes, reference_text: str, language: str) -> dict:
         info = decode_header(clip)
         config = {
             "ReferenceText": reference_text,
@@ -82,31 +98,33 @@ class AzurePronunciationProvider:
                     self.url, params={"language": language, "format": "detailed"}, headers=headers, content=clip
                 )
         except httpx.TimeoutException:
-            raise ProviderTransientError("azure request timed out") from None
+            raise ProviderTransientError("azure request timed out", "timeout") from None
         except httpx.TransportError as exc:
-            raise ProviderTransientError(f"azure transport error: {type(exc).__name__}") from None
+            raise ProviderTransientError(f"azure transport error: {type(exc).__name__}", "network") from None
 
         status = resp.status_code
         if status == 429 or status >= 500:
-            raise ProviderTransientError(f"azure returned HTTP {status}")
+            raise ProviderTransientError(f"azure returned HTTP {status}", http_code(status))
         if status in (401, 403):
             # A bad or rotated key is our fault, not the attempt's: keep it retryable and tell operations.
             log.critical("OPS_ALERT azure speech auth failed: HTTP %s, region %s", status, self.region)
-            raise ProviderAuthError(f"azure returned HTTP {status}")
+            raise ProviderAuthError(f"azure returned HTTP {status}", "auth")
         if status >= 400:
-            raise ProviderPermanentError(f"azure returned HTTP {status}")
+            raise ProviderPermanentError(f"azure returned HTTP {status}", http_code(status))
         try:
             data = resp.json()
         except ValueError:
-            raise ProviderTransientError("azure returned invalid JSON") from None
-        return self._parse(data, clip_ms)
+            raise ProviderTransientError("azure returned invalid JSON", "bad_reply") from None
+        if not isinstance(data, dict):
+            raise ProviderTransientError("azure returned an unexpected reply", "bad_reply")
+        return data
 
     def _parse(self, data: dict, audio_ms: int) -> AssessmentResult:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
                 raise ProviderPermanentError(f"azure could not recognize speech: {status}")
-            raise ProviderPermanentError(f"azure recognition failed: {status}")
+            raise ProviderPermanentError(f"azure recognition failed: {status}", "bad_reply")
         nbest = data.get("NBest") or []
         if not nbest:
             raise ProviderPermanentError("azure response has no NBest")

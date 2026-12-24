@@ -54,7 +54,7 @@ class AssessmentResult:
     provider: str
     raw_cost_micro_usd: int
     overall: float | None = None  # the provider's own overall score, when it has one
-    prosody: float | None = None  # absent in V1
+    prosody: float | None = None  # only when it was asked for
     extra: dict = field(default_factory=dict)
 
 
@@ -62,6 +62,10 @@ class AssessmentResult:
 class Provider(Protocol):
     name: str
 
-    def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
-        """Assess `audio` (e.g. audio_format="wav") against `reference_text` in `language` (e.g. "en-US")."""
+    def assess(
+        self, audio: bytes, audio_format: str, reference_text: str, language: str, *, prosody: bool = False
+    ) -> AssessmentResult:
+        """Assess `audio` (e.g. audio_format="wav") against `reference_text` in `language` (e.g. "en-US").
+
+        `prosody` asks for the paid prosody score too."""
         ...

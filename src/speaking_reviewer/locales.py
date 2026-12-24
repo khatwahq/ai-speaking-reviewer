@@ -1,7 +1,7 @@
 """The one allowlist of locales a question can be assessed in.
 
 Source: Azure AI Speech, "Language and voice support", Pronunciation assessment tab (33 locales; the page gives no
-GA/preview split). Prosody scoring exists only for en-US and this service does not use it. Add a locale here only
+GA/preview split). Prosody scoring exists only for PROSODY_LOCALES. Add a locale here only
 after it appears on that page; everything else (API validation, GET /v1/locales, the feedback prompt) reads this table.
 """
 
@@ -100,3 +100,8 @@ def language_name(code: str) -> str:
     """English name for the feedback prompt; an unknown code (a row from before the allowlist) is passed as it is."""
     loc = LOCALES.get(code)
     return loc.language if loc else code
+
+
+# Azure scores prosody (intonation, stress, rhythm) for these locales only (Microsoft Learn, Dec 2026). Elsewhere it is
+# not requested and the normal rate applies.
+PROSODY_LOCALES = ("en-US",)

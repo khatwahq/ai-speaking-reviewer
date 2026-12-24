@@ -60,7 +60,7 @@ def test_request_shape_privacy_and_cost():
     # the same privacy rule as DeepSeek: the transcript and spoken extras never leave the service
     assert body["messages"] == [{"role": "user", "content": build_user_message(DATA)}]
     assert "Zelda" not in seen[0].content.decode()
-    # Realistic: our system prompt is far below the 512-token minimum a model caches, so there is no cache read.
+    # Realistic: our system prompt is around the 512-token minimum a model caches, so often there is no cache read.
     # (50*100000 + 40*500000) / 1e6 = 25
     assert (r.source, r.provider, r.text) == ("anthropic", "anthropic", GOOD)
     assert (r.tokens_cached, r.tokens_uncached, r.tokens_out, r.cost_micro_usd) == (0, 50, 40, 25)

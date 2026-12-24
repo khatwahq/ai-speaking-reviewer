@@ -14,7 +14,7 @@ from speaking_reviewer.api import schemas
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
-from speaking_reviewer.models import ApiKey, ExtraRequest, ExtraStatus, Tenant, UsageEntry
+from speaking_reviewer.models import ApiKey, ExtraRequest, ExtraStatus, Tenant, TenantSettingChange, UsageEntry
 from speaking_reviewer.security import generate_api_key, hash_api_key
 
 router = APIRouter(prefix="/admin", dependencies=[Depends(require_admin)], tags=["admin"])
@@ -28,6 +28,15 @@ def _tenant(db: Session, tenant_id: uuid.UUID, *, lock: bool = False) -> Tenant:
     if tenant is None:
         raise HTTPException(404, "tenant not found")
     return tenant
+
+
+def _set_prosody(db: Session, tenant: Tenant, enabled: bool, changed_by: str | None) -> None:
+    """Change the paid add-on and keep who did it; writing the same value again records nothing."""
+    if tenant.prosody_enabled == enabled:
+        return
+    change = {"old_value": str(tenant.prosody_enabled).lower(), "new_value": str(enabled).lower()}
+    tenant.prosody_enabled = enabled
+    db.add(TenantSettingChange(tenant_id=tenant.id, setting="prosody_enabled", changed_by=changed_by, **change))
 
 
 @router.post("/tenants", response_model=schemas.TenantOut, status_code=201)
@@ -46,6 +55,8 @@ def create_tenant(body: schemas.TenantCreate, db: Session = Depends(get_session)
     )
     db.add(tenant)
     try:
+        db.flush()
+        _set_prosody(db, tenant, body.prosody_enabled, body.changed_by)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -65,8 +76,10 @@ def get_tenant(tenant_id: uuid.UUID, db: Session = Depends(get_session)):
 
 @router.patch("/tenants/{tenant_id}", response_model=schemas.TenantOut)
 def update_tenant(tenant_id: uuid.UUID, body: schemas.TenantUpdate, db: Session = Depends(get_session)):
-    tenant = _tenant(db, tenant_id)
-    data = body.model_dump(exclude_unset=True)
+    tenant = _tenant(db, tenant_id, lock=True)
+    data = body.model_dump(exclude_unset=True, exclude={"changed_by", "prosody_enabled"})
+    if body.prosody_enabled is not None:
+        _set_prosody(db, tenant, body.prosody_enabled, body.changed_by)
     if "pool_minutes" in data and data["pool_minutes"] is not None:
         tenant.pool_ms = data.pop("pool_minutes") * MS_PER_MIN
     if "default_student_minutes" in data and data["default_student_minutes"] is not None:

@@ -53,7 +53,10 @@ def test_status_shows_settings_but_never_a_key(client, configure):
         "role": "primary",
         "region": "southafricanorth",
         "model": None,
-        "prosody": False,
+        "prosody": None,
+        "price_micro_usd_per_hour": 1_000_000,
+        "prosody_extra_micro_usd_per_hour": 300_000,
+        "prosody_locales": ["en-US"],
         "last_ok_at": None,
         "last_error_at": None,
         "last_error_code": None,
@@ -208,7 +211,7 @@ class Broken(FakeProvider):
         super().__init__()
         self.error = error
 
-    def assess(self, *args):
+    def assess(self, *args, **kwargs):
         raise self.error
 
 

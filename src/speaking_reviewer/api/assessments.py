@@ -11,7 +11,7 @@ from speaking_reviewer import ledger
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
-from speaking_reviewer.locales import DEFAULT_LOCALE, canonical
+from speaking_reviewer.locales import DEFAULT_LOCALE, PROSODY_LOCALES, canonical
 from speaking_reviewer.models import Assessment, AssessmentStatus, Tenant
 from speaking_reviewer.providers.audio import (
     CHANNELS,
@@ -34,7 +34,8 @@ class Scores(BaseModel):
     accuracy: int  # all 0-100
     fluency: int
     completeness: int
-    overall: int
+    overall: int  # the provider's own; with prosody on, Azure counts the prosody score in it too
+    prosody: int | None = None  # null unless the tenant has prosody on and the locale supports it
 
 
 class WordErrorOut(BaseModel):
@@ -164,6 +165,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         attempt_id=attempt_id,
         reference_text=reference_text,
         language=chosen,  # the column keeps its old name; it holds the locale
+        prosody=tenant.prosody_enabled and chosen in PROSODY_LOCALES,
         criteria=parsed,
         audio_path=path,
         audio_bytes=len(data),

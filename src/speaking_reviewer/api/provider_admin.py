@@ -14,8 +14,13 @@ from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
+from speaking_reviewer.locales import PROSODY_LOCALES
 from speaking_reviewer.models import ProviderHealth
-from speaking_reviewer.providers.azure import AzurePronunciationProvider
+from speaking_reviewer.providers.azure import (
+    MICRO_USD_PER_HOUR,
+    PROSODY_EXTRA_MICRO_USD_PER_HOUR,
+    AzurePronunciationProvider,
+)
 from speaking_reviewer.providers.base import ProviderError
 
 router = APIRouter(prefix="/admin/providers", dependencies=[Depends(require_admin)], tags=["admin"])
@@ -31,7 +36,10 @@ class ProviderOut(BaseModel):
     role: Literal["primary", "fallback", "off"]  # off: not used by the current settings, whatever its key
     region: str | None = None
     model: str | None = None
-    prosody: bool | None = None
+    prosody: bool | None = None  # always null: a choice per tenant (prosody_enabled), not of the provider
+    price_micro_usd_per_hour: int | None = None  # our estimate per audio hour; azure_speech only
+    prosody_extra_micro_usd_per_hour: int | None = None
+    prosody_locales: list[str] | None = None
     last_ok_at: datetime | None = None
     last_error_at: datetime | None = None
     last_error_code: str | None = None
@@ -66,7 +74,9 @@ def _describe(s: Settings) -> list[dict]:
             "key_last4": _last4(s.azure_speech_key),
             "role": "primary" if s.provider.lower() == "azure" else "off",
             "region": s.azure_speech_region or None,
-            "prosody": False,  # never requested; turning it on is a paid add-on that needs the owner's approval
+            "price_micro_usd_per_hour": MICRO_USD_PER_HOUR,
+            "prosody_extra_micro_usd_per_hour": PROSODY_EXTRA_MICRO_USD_PER_HOUR,
+            "prosody_locales": list(PROSODY_LOCALES),
         },
         {
             "id": "anthropic",

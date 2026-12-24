@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Annotated, Self
 
 from fastapi import Header
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from speaking_reviewer.models import ExtraStatus, TenantStatus
 
@@ -19,6 +19,8 @@ class TenantCreate(BaseModel):
     cycle_day: int = Field(default=1, ge=1, le=31)
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
+    prosody_enabled: StrictBool = False
+    changed_by: str | None = Field(default=None, min_length=1, max_length=128)  # kept with the prosody change
 
 
 class TenantUpdate(BaseModel):
@@ -27,6 +29,8 @@ class TenantUpdate(BaseModel):
     cycle_day: int | None = Field(default=None, ge=1, le=31)
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
+    prosody_enabled: StrictBool | None = None
+    changed_by: str | None = Field(default=None, min_length=1, max_length=128)  # kept with the prosody change
 
 
 class TenantOut(BaseModel):
@@ -38,6 +42,7 @@ class TenantOut(BaseModel):
     cycle_day: int
     pool_ms: int
     default_student_ms: int
+    prosody_enabled: bool
     created_at: datetime
 
 

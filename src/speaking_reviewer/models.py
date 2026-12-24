@@ -185,7 +185,10 @@ class UsageEntry(Base):
     feedback_tokens_in: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     feedback_tokens_cached: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     feedback_tokens_out: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, default=0)
+    cost_micro_usd: Mapped[int] = mapped_column(BigInteger, default=0)  # the total
+    # Its two parts. NULL = recorded before the split existed: unknown, reported as unsplit, never guessed.
+    speech_cost_micro_usd: Mapped[int | None] = mapped_column(BigInteger)
+    feedback_cost_micro_usd: Mapped[int | None] = mapped_column(BigInteger)
     storage_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

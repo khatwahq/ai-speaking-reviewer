@@ -83,6 +83,7 @@ def test_submit_to_result_and_one_charge(client, tenant, db):
     assert (entry.feedback_provider, entry.feedback_tokens_cached, entry.feedback_tokens_in) == ("deepseek", 10, 20)
     assert entry.feedback_tokens_out == 30
     assert entry.cost_micro_usd > 7 and entry.storage_bytes == len(SPEECH)
+    assert entry.feedback_cost_micro_usd == 7 and entry.speech_cost_micro_usd == entry.cost_micro_usd - 7
     assert feedback.seen[0].transcript == "The um fox."
 
 

@@ -18,8 +18,11 @@ from speaking_reviewer.providers.base import (
 
 log = logging.getLogger(__name__)
 
-USD_PER_AUDIO_HOUR = 1.32
-MICRO_USD_PER_MS = USD_PER_AUDIO_HOUR * 1_000_000 / 3_600_000  # ~0.3667
+# Standard real-time speech-to-text, region South Africa North: $1.00 per audio hour (owner, 24 Dec). Pronunciation
+# assessment is billed as standard speech-to-text. The prosody add-on (+$0.30/h) is NOT used: EnableProsodyAssessment is
+# never sent, and turning it on needs the owner's approval (cost).
+USD_PER_AUDIO_HOUR = 1.00
+MICRO_USD_PER_MS = USD_PER_AUDIO_HOUR * 1_000_000 / 3_600_000  # ~0.2778
 
 
 def estimate_cost_micro_usd(audio_ms: int) -> int:

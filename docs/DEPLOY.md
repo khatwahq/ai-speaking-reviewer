@@ -47,6 +47,13 @@ recordings. **Never** run `docker compose down -v`, `docker volume rm`, or `dock
 Nothing in the service deletes usage, results or recordings, and no cleanup or retention job may be added without the
 Supervisor's approval. Plain `docker compose down` (no `-v`) and `up -d` are safe.
 
+## Azure region and cost
+Region: `AISR_AZURE_SPEECH_REGION=southafricanorth` (South Africa North). Cost is estimated at **$1.00 per audio hour**
+(standard real-time speech-to-text; pronunciation assessment is billed the same). The **prosody add-on (+$0.30/h) is OFF**
+(the service never sends `EnableProsodyAssessment`) and **turning it on needs the owner's approval** because it adds cost.
+Microsoft's pages list South Africa North with real-time transcription and no regional exclusion for pronunciation
+assessment, but do not confirm it by name: the first real call (smoke tool) is the proof, for each locale used.
+
 ## Operating notes
 - Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty (the
   error names the setting, never a value). `api` and `worker` have container healthchecks (`/healthz`; the worker

@@ -42,9 +42,9 @@ class FeedbackChain:
             try:
                 return client.generate(data)
             except Exception as exc:
-                log.warning(
-                    "feedback: %s failed (%s), trying the next provider", type(client).__name__, type(exc).__name__
-                )
+                # FeedbackError text is written by our clients and never holds a key; others show their class only.
+                why = str(exc) if isinstance(exc, FeedbackError) else type(exc).__name__
+                log.warning("feedback: %s failed (%s), trying the next provider", type(client).__name__, why)
         raise FeedbackError("every feedback provider failed")
 
 

@@ -18,7 +18,7 @@ DATA = FeedbackInput(70, 60, 90, "my name is Zelda", "The river.", [WordError("r
 GOOD = "أحسنت! حاول تنطق كلمة «river» بوضوح أكتر."
 
 
-def message(text=GOOD, stop="end_turn", fresh=50, read=1000, write=0, out=40):
+def message(text=GOOD, stop="end_turn", fresh=50, read=0, write=0, out=40):
     return {
         "id": "msg_1",
         "type": "message",
@@ -60,9 +60,16 @@ def test_request_shape_privacy_and_cost():
     # the same privacy rule as DeepSeek: the transcript and spoken extras never leave the service
     assert body["messages"] == [{"role": "user", "content": build_user_message(DATA)}]
     assert "Zelda" not in seen[0].content.decode()
-    # (1000*10000 + 50*100000 + 40*500000) / 1e6 = 35
+    # Realistic: our system prompt is far below the 512-token minimum a model caches, so there is no cache read.
+    # (50*100000 + 40*500000) / 1e6 = 25
     assert (r.source, r.provider, r.text) == ("anthropic", "anthropic", GOOD)
-    assert (r.tokens_cached, r.tokens_uncached, r.tokens_out, r.cost_micro_usd) == (1000, 50, 40, 35)
+    assert (r.tokens_cached, r.tokens_uncached, r.tokens_out, r.cost_micro_usd) == (0, 50, 40, 25)
+
+
+def test_cache_read_is_billed_at_the_cache_rate_when_the_api_reports_one():
+    r = client_for(lambda req: httpx2.Response(200, json=message(read=1000))).generate(DATA)
+    # (1000*10000 + 50*100000 + 40*500000) / 1e6 = 35
+    assert (r.tokens_cached, r.cost_micro_usd) == (1000, 35)
 
 
 def test_cache_write_is_billed_at_its_own_rate():
@@ -237,3 +244,34 @@ def test_prompt_asks_for_json_with_ids_and_ids_are_sent():
     assert '"explanations"' in P and "80" in P
     sent = json.loads(build_user_message(TWO))["word_errors"]
     assert sent == [{"id": 0, "word": "river", "error_type": "mispronunciation", "accuracy": 40}]
+
+
+def test_timeout_is_set_and_a_timeout_falls_through_to_the_next_provider():
+    def slow(req):
+        raise httpx2.ReadTimeout("slow", request=req)
+
+    claude = client_for(slow)
+    assert AnthropicFeedbackClient(KEY)._sdk.timeout == 8.0 and AnthropicFeedbackClient(KEY)._sdk.max_retries == 0
+    with pytest.raises(FeedbackError, match="Timeout"):
+        claude.generate(DATA)
+    ds = Fake(paid("deepseek"))
+    r = generate_feedback(DATA, FeedbackChain([claude, ds]))
+    assert (r.source, ds.calls) == ("deepseek", 1)
+
+
+@pytest.mark.parametrize("status", [400, 401, 404])
+def test_a_rejected_request_logs_loudly_and_names_the_cause(status, caplog):
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": "thinking not allowed"}}
+    with caplog.at_level("WARNING"):
+        r = generate_feedback(DATA, FeedbackChain([client_for(lambda req: httpx2.Response(status, json=body))]))
+    assert r.source == "template"
+    crit = [x.getMessage() for x in caplog.records if x.levelname == "CRITICAL"]
+    assert crit and "OPS_ALERT anthropic feedback request rejected" in crit[0] and str(status) in crit[0]
+    assert any(f"Anthropic HTTP {status}" in x.getMessage() for x in caplog.records)  # the chain log shows the cause
+    assert KEY not in caplog.text
+
+
+def test_a_server_error_is_only_a_warning(caplog):
+    with caplog.at_level("WARNING"):
+        generate_feedback(DATA, FeedbackChain([client_for(lambda req: httpx2.Response(500, text="boom"))]))
+    assert not [x for x in caplog.records if x.levelname == "CRITICAL"]

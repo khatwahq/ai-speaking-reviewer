@@ -54,6 +54,23 @@ Region: `AISR_AZURE_SPEECH_REGION=southafricanorth` (South Africa North). Cost i
 Microsoft's pages list South Africa North with real-time transcription and no regional exclusion for pronunciation
 assessment, but do not confirm it by name: the first real call (smoke tool) is the proof, for each locale used.
 
+## Feedback providers (the Arabic comment on each result)
+`AISR_FEEDBACK_PROVIDERS` is the order to try, default `anthropic,deepseek,template`. The first provider that answers
+wins; a timeout (8 s) or error falls through to the next, and `template` (fixed Arabic text, free, no network) ends every
+chain, so a student always gets a comment. A provider without a key is skipped. A typo in the list stops the service at
+startup. Only the provider that answered is charged to the ledger, so an attempt is never billed twice. Claude Haiku 5.5
+is `AISR_ANTHROPIC_MODEL=claude-haiku-5-5` ($0.10 / $0.50 per MTok in/out); its prices are settings
+(`AISR_ANTHROPIC_PRICE_*_MICRO_USD`) so a price change needs no code. The prompt is the same for every provider and never
+carries the transcript. The same call also writes the one-line Arabic note under each wrong word
+(`word_errors[].explanation`). Prompt caching is expected to do nothing (the system prompt is under the 512-token minimum).
+To compare quality and cost on 20 fixed attempts, run `PYTHONPATH=src python scripts/feedback_eval.py` with the keys in
+the environment (by hand, never in CI); it writes `docs/feedback-eval.md`.
+
+**Alert to watch:** `docker compose logs worker | grep OPS_ALERT`. `CRITICAL OPS_ALERT anthropic feedback request
+rejected: HTTP 4xx ...: <Anthropic's message>` means Anthropic refuses every request (bad key, wrong model name, an
+unsupported parameter, no credit). Students still get the next provider or the template, but fix it: it repeats on every
+attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and the template text is used.
+
 ## Operating notes
 - Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty (the
   error names the setting, never a value). `api` and `worker` have container healthchecks (`/healthz`; the worker

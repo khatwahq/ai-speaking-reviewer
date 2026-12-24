@@ -44,7 +44,7 @@ The academy's languages (en-US, en-GB, fr-FR, de-DE, es-ES) come first.
 | Field | Content |
 | --- | --- |
 | `scores` | `{accuracy, fluency, completeness, overall}`, each 0 to 100 |
-| `word_errors` | list of `{word, type, index}` |
+| `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (about 80 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
 | `evaluation` | short Arabic text for the student |
 | `transcript` | what was heard; returned to you only, never sent to the text model |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |

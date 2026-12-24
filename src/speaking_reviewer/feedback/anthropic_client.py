@@ -9,8 +9,8 @@ from .deepseek import FeedbackError
 from .models import FeedbackInput, FeedbackResult
 from .prompt import SYSTEM_PROMPT, build_user_message
 
-# Arabic costs more tokens than English; the prompt asks for at most 60 words. Thinking is off, so this is all output.
-MAX_TOKENS = 400
+# Arabic costs more tokens than English; evaluation (60 words) + up to 10 one-line explanations. Thinking is off.
+MAX_TOKENS = 900
 _PER_MILLION = 1_000_000
 log = logging.getLogger(__name__)
 
@@ -61,6 +61,9 @@ class AnthropicFeedbackClient:
             )
             if resp.stop_reason == "refusal":
                 raise FeedbackError("refused")
+            if resp.stop_reason == "max_tokens":
+                # Cut off: the JSON is probably unfinished and the service will use the template text.
+                log.warning("anthropic feedback reply cut at max_tokens (%s output tokens)", resp.usage.output_tokens)
             u = resp.usage
             read = int(getattr(u, "cache_read_input_tokens", 0) or 0)
             write = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
@@ -74,10 +77,11 @@ class AnthropicFeedbackClient:
                 # The request itself was refused (a bad parameter, a bad key, a wrong model name): it will fail on
                 # EVERY attempt, so say so loudly instead of silently falling back forever.
                 log.critical(
-                    "OPS_ALERT anthropic feedback request rejected: HTTP %s %s (model %s)",
+                    "OPS_ALERT anthropic feedback request rejected: HTTP %s %s (model %s): %s",
                     exc.status_code,
                     type(exc).__name__,
                     self._model,
+                    str(getattr(exc, "message", ""))[:300],  # Anthropic's own error text; it never echoes the key
                 )
             raise FeedbackError(f"Anthropic HTTP {exc.status_code} {type(exc).__name__}") from None
         except Exception as exc:  # timeouts, network errors and anything odd; never carry the key

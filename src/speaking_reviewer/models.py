@@ -60,7 +60,7 @@ class Tenant(Base):
 
 
 class TenantSettingChange(Base):
-    """Who changed a setting that costs money, and when. Append only."""
+    """Who changed a setting that costs money, and when. Append only (a database trigger refuses the rest)."""
 
     __tablename__ = "tenant_setting_changes"
 
@@ -69,7 +69,7 @@ class TenantSettingChange(Base):
     setting: Mapped[str] = mapped_column(String(64))
     old_value: Mapped[str] = mapped_column(String(200))
     new_value: Mapped[str] = mapped_column(String(200))
-    changed_by: Mapped[str | None] = mapped_column(String(128))  # the Control Plane's user reference
+    changed_by: Mapped[str] = mapped_column(String(128))  # the Control Plane's user reference
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

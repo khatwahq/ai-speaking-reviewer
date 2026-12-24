@@ -3,7 +3,7 @@ from datetime import date, datetime
 from typing import Annotated, Self
 
 from fastapi import Header
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from speaking_reviewer.models import ExtraStatus, TenantStatus
 
@@ -13,6 +13,18 @@ PACK_ID_PATTERN = r"^[A-Za-z0-9_.:-]{1,64}$"
 IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=128)]
 
 
+# The Control Plane's reference of the person who made the change.
+ChangedBy = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
+
+
+def _prosody_change_is_named(body):
+    """Prosody costs money, so nobody switches it anonymously. Creating a tenant with it off changes nothing."""
+    sent = body.prosody_enabled if isinstance(body, TenantCreate) else body.prosody_enabled is not None
+    if sent and body.changed_by is None:
+        raise ValueError("changed_by is required with prosody_enabled")
+    return body
+
+
 class TenantCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     name: str = Field(min_length=1, max_length=200)
@@ -20,7 +32,9 @@ class TenantCreate(BaseModel):
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     prosody_enabled: StrictBool = False
-    changed_by: str | None = Field(default=None, min_length=1, max_length=128)  # kept with the prosody change
+    changed_by: ChangedBy | None = None  # required with prosody_enabled
+
+    _named = model_validator(mode="after")(_prosody_change_is_named)
 
 
 class TenantUpdate(BaseModel):
@@ -30,7 +44,9 @@ class TenantUpdate(BaseModel):
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     prosody_enabled: StrictBool | None = None
-    changed_by: str | None = Field(default=None, min_length=1, max_length=128)  # kept with the prosody change
+    changed_by: ChangedBy | None = None  # required with prosody_enabled
+
+    _named = model_validator(mode="after")(_prosody_change_is_named)
 
 
 class TenantOut(BaseModel):

@@ -6,7 +6,8 @@ import uuid
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from speaking_reviewer import jobs
 from speaking_reviewer.models import TenantSettingChange, UsageEntry
@@ -18,6 +19,8 @@ from tests.test_pipeline import SPEECH, FakeFeedback
 
 
 def _patch(client, tenant, **body):
+    if "prosody_enabled" in body:
+        body = {"changed_by": "u-1", **body}
     return client.patch(f"/admin/tenants/{tenant['id']}", json=body, headers=ADMIN)
 
 
@@ -124,7 +127,7 @@ def test_every_real_change_is_kept_with_who_made_it(client, tenant, db):
     changes = db.scalars(select(TenantSettingChange).order_by(TenantSettingChange.created_at)).all()
     assert [(c.tenant_id, c.setting, c.old_value, c.new_value, c.changed_by) for c in changes] == [
         (uuid.UUID(tenant["id"]), "prosody_enabled", "false", "true", "u-7"),
-        (uuid.UUID(tenant["id"]), "prosody_enabled", "true", "false", None),
+        (uuid.UUID(tenant["id"]), "prosody_enabled", "true", "false", "u-1"),
     ]
 
 
@@ -133,3 +136,45 @@ def test_only_the_admin_can_change_it_and_only_with_a_real_boolean(client, tenan
         assert _patch(client, tenant, prosody_enabled=bad).status_code == 422
     url = f"/admin/tenants/{tenant['id']}"
     assert client.patch(url, json={"prosody_enabled": True}, headers=tenant["headers"]).status_code in (401, 403)
+
+
+def test_a_prosody_change_must_name_who_made_it(client, tenant, db):
+    url = f"/admin/tenants/{tenant['id']}"
+    for body in (
+        {"prosody_enabled": True},
+        {"prosody_enabled": False},
+        {"prosody_enabled": True, "changed_by": None},
+        {"prosody_enabled": True, "changed_by": "   "},
+    ):
+        assert client.patch(url, json=body, headers=ADMIN).status_code == 422, body
+    new = {"slug": "beta", "name": "Beta"}
+    assert client.post("/admin/tenants", json={**new, "prosody_enabled": True}, headers=ADMIN).status_code == 422
+    # Everything that does not touch prosody works as before, without a name.
+    assert client.patch(url, json={"name": "Acme 2"}, headers=ADMIN).json()["prosody_enabled"] is False
+    assert client.post("/admin/tenants", json={**new, "prosody_enabled": False}, headers=ADMIN).status_code == 201
+    assert db.scalars(select(TenantSettingChange)).all() == []
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE tenant_setting_changes SET changed_by = 'someone else'",
+        "DELETE FROM tenant_setting_changes",
+        "TRUNCATE tenant_setting_changes",
+        "TRUNCATE tenants CASCADE",
+    ],
+)
+def test_the_database_refuses_to_rewrite_the_history(client, tenant, db, statement):
+    _patch(client, tenant, prosody_enabled=True, changed_by="u-7")
+    with pytest.raises(DBAPIError, match="append-only"):
+        db.execute(text(statement))
+    db.rollback()
+    assert [c.changed_by for c in db.scalars(select(TenantSettingChange))] == ["u-7"]
+
+
+def test_the_database_refuses_an_unnamed_change(tenant, db):
+    change = {"setting": "prosody_enabled", "old_value": "false", "new_value": "true"}
+    db.add(TenantSettingChange(tenant_id=uuid.UUID(tenant["id"]), **change))
+    with pytest.raises(IntegrityError):
+        db.flush()
+    db.rollback()

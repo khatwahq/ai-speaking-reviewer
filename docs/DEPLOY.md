@@ -23,6 +23,30 @@ the panel host and from client servers.
    the first start: from the Control Plane host `GET /admin/tenants` must answer 401/200, from anywhere else 403.
 5. Create the first tenant from the Control Plane (or `POST /admin/tenants` with the admin key), then its API key.
 
+## First real call (smoke test)
+After the stack is up and a test tenant has an API key, prove it end to end with ONE short real recording (16 kHz mono
+WAV, at most 30 s). The key goes in the environment only; it spends a few seconds of that tenant's quota and a little
+provider money:
+
+```
+docker compose -f deploy/compose.prod.yml --env-file deploy/.env run --rm -e AISR_SMOKE_API_KEY api \
+  python -m speaking_reviewer.smoke --url https://$AISR_DOMAIN --wav /path/in/container/sample.wav \
+  --text "Bonjour tout le monde" --locale fr-FR
+```
+
+(Mount or copy the WAV into the container first, or run the tool from any machine that has Python and `httpx` and can
+reach the API.) It prints the scores, the Arabic evaluation, `billed_seconds`, the locale and how much quota was used, and
+exits 0 only when the assessment finished `done`. Repeat once per locale the academy uses. A class of about 30 students
+submitting inside a minute is served by one worker one clip at a time; if the queue takes more than a couple of minutes,
+add a worker: `docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d --scale worker=2` (several workers
+are safe, the queue locks each job).
+
+## Never delete the data
+The database (`pgdata`) holds the usage ledger, which is the billing and research record, and the `audio` volume holds the
+recordings. **Never** run `docker compose down -v`, `docker volume rm`, or `docker system prune --volumes` on this host.
+Nothing in the service deletes usage, results or recordings, and no cleanup or retention job may be added without the
+Supervisor's approval. Plain `docker compose down` (no `-v`) and `up -d` are safe.
+
 ## Operating notes
 - Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty (the
   error names the setting, never a value). `api` and `worker` have container healthchecks (`/healthz`; the worker

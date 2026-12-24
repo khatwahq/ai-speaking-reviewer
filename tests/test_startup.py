@@ -1,4 +1,5 @@
 import threading
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,3 +50,19 @@ def test_worker_touches_its_heartbeat_file(monkeypatch, tmp_path):
     worker.run(lambda job: None, stop)
     assert beat.exists()
     get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(
+    "name", ["admin_key", "key_pepper", "azure_speech_key", "anthropic_api_key", "deepseek_api_key"]
+)
+def test_a_template_comment_is_not_accepted_as_a_key(name):
+    values = {"admin_key": "a", "key_pepper": "p", name: "# typed by the owner"}
+    with pytest.raises(RuntimeError, match="AISR_" + name.upper()) as error:
+        Settings(_env_file=None, **values).require_secrets()
+    assert "typed by" not in str(error.value)
+
+
+def test_the_env_template_has_no_comment_after_a_value():
+    template = (Path(__file__).parents[1] / "deploy/env.example").read_text()
+    lines = [line for line in template.splitlines() if line and not line.startswith("#")]
+    assert lines and not [line for line in lines if "#" in line]

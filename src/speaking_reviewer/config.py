@@ -57,6 +57,12 @@ class Settings(BaseSettings):
         ]
         if missing:
             raise RuntimeError("missing required settings: " + ", ".join(missing))
+        # An .env line like `AISR_ADMIN_KEY=   # comment` makes Docker Compose use the comment as the value: a key that
+        # anyone who has read the template knows.
+        keys = ("admin_key", "key_pepper", "azure_speech_key", "anthropic_api_key", "deepseek_api_key")
+        comments = ["AISR_" + name.upper() for name in keys if getattr(self, name).lstrip().startswith("#")]
+        if comments:
+            raise RuntimeError("these settings hold a comment instead of a value: " + ", ".join(comments))
         self.feedback_chain()
 
 

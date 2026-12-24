@@ -1,6 +1,6 @@
 # Deploying the AI Speaking Reviewer (dedicated VPS)
 
-Not done from the development sessions: this is the runbook for whoever operates the server. Separate VPS, separate from
+This is the background and reference. **The commands to run, in order, are in [GO_LIVE_RUNBOOK.md](GO_LIVE_RUNBOOK.md).** Separate VPS, separate from
 the panel host and from client servers.
 
 ## Pieces
@@ -9,7 +9,7 @@ the panel host and from client servers.
 
 ## First start
 1. Build and publish the image through the release pipeline; pin it by digest in `AISR_IMAGE`.
-2. `cp deploy/env.example deploy/.env && chmod 600 deploy/.env`; generate the random values on the server. The owner types
+2. `sh deploy/init-env.sh` creates `deploy/.env` (mode 600) with fresh random secrets; it never touches an existing one. The owner types
    the Azure and Anthropic (and optionally DeepSeek) keys himself. Set an Azure budget alert.
 3. `docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d`.
 4. The `proxy` service (Caddy) gets the TLS certificate for `AISR_DOMAIN` by itself once the DNS record points here, caps
@@ -36,10 +36,9 @@ docker compose -f deploy/compose.prod.yml --env-file deploy/.env run --rm -e AIS
 
 (Mount or copy the WAV into the container first, or run the tool from any machine that has Python and `httpx` and can
 reach the API.) It prints the scores, the Arabic evaluation, `billed_seconds`, the locale and how much quota was used, and
-exits 0 only when the assessment finished `done`. Repeat once per locale the academy uses. A class of about 30 students
-submitting inside a minute is served by one worker one clip at a time; if the queue takes more than a couple of minutes,
-add a worker: `docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d --scale worker=2` (several workers
-are safe, the queue locks each job).
+exits 0 only when the assessment finished `done`. Repeat once per locale the academy uses. For a whole class at once use
+`python -m speaking_reviewer.loadtest` (step 7 of the runbook): it tells you whether to add workers (several are safe, the
+queue locks each job).
 
 ## Never delete the data
 The database (`pgdata`) holds the usage ledger, which is the billing and research record, and the `audio` volume holds the
@@ -74,14 +73,16 @@ unsupported parameter, no credit). Students still get the next provider or the t
 attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and the template text is used.
 
 ## Operating notes
-- Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty (the
-  error names the setting, never a value). `api` and `worker` have container healthchecks (`/healthz`; the worker
+- Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty, or when any
+  key holds a `# comment` (Docker Compose reads `KEY=   # text` as the value `# text`). The error names the setting, never a value. `api` and `worker` have container healthchecks (`/healthz`; the worker
   touches a heartbeat file every few seconds), and `docker compose ps` shows `unhealthy` for a stuck one. The worker has a
   60 s stop grace period so a job in hand finishes on `docker compose stop`.
 - A provider key problem does not fail students' attempts: jobs wait and retry every 5 minutes (find it with `docker compose logs worker | grep OPS_ALERT`: `CRITICAL OPS_ALERT azure speech auth failed: HTTP 401, region ...`).
   Fix the key in `.env` and restart the worker.
-- Scale throughput with `docker compose ... up -d --scale worker=N` (SKIP LOCKED keeps workers apart).
-- Back up `pgdata` (the ledger is the billing record) and the `audio` volume; test a restore before launch.
+- Scale throughput with `AISR_WORKERS` in `deploy/.env` and `up -d` (SKIP LOCKED keeps workers apart). Don't use `--scale`: the
+  next plain `up -d` would undo it.
+- `deploy/backup.sh DIRECTORY` dumps the database and copies new recordings; it never deletes an old backup. Step 8 of the
+  runbook tests a restore.
 - Changing `AISR_KEY_PEPPER` invalidates all tenant API keys. Rotate an API key by creating a new one, switching the LMS,
   then revoking the old one.
 - Open decisions before launch: retention period for recordings and recording-consent text (owner and his lawyer).

@@ -46,6 +46,7 @@ services:
   worker:
     <<: *app
     command: ["python", "-m", "speaking_reviewer.worker"]
+    scale: ${AISR_WORKERS:-3}  # attempts assessed at the same time; about 115 MB of memory each
     stop_grace_period: 60s  # SIGTERM lets the job in hand finish (a 30 s clip plus the provider call)
     healthcheck:  # the worker touches its heartbeat file every few seconds
       test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(0 if time.time()-os.path.getmtime('/tmp/worker-heartbeat')<120 else 1)"]

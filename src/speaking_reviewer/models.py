@@ -179,6 +179,12 @@ class UsageEntry(Base):
     deepseek_tokens_cached: Mapped[int] = mapped_column(Integer, default=0)
     deepseek_tokens_uncached: Mapped[int] = mapped_column(Integer, default=0)
     deepseek_tokens_out: Mapped[int] = mapped_column(Integer, default=0)
+    # The same, for whichever feedback provider answered (anthropic / deepseek / template). tokens_in = input tokens
+    # billed at the full rate; the deepseek_* columns above stay filled for DeepSeek attempts only.
+    feedback_provider: Mapped[str] = mapped_column(String(32), default="", server_default="")
+    feedback_tokens_in: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    feedback_tokens_cached: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    feedback_tokens_out: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     cost_micro_usd: Mapped[int] = mapped_column(BigInteger, default=0)
     storage_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

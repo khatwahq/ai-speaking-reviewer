@@ -79,6 +79,8 @@ def test_submit_to_result_and_one_charge(client, tenant, db):
     assert entry.idempotency_key == "att-1" and entry.student_ref == "stu-1" and entry.provider == "azure"
     assert body["billed_seconds"] == entry.billed_ms / 1000 and 1.0 <= body["billed_seconds"] <= 1.4
     assert (entry.deepseek_tokens_cached, entry.deepseek_tokens_uncached, entry.deepseek_tokens_out) == (10, 20, 30)
+    assert (entry.feedback_provider, entry.feedback_tokens_cached, entry.feedback_tokens_in) == ("deepseek", 10, 20)
+    assert entry.feedback_tokens_out == 30
     assert entry.cost_micro_usd > 7 and entry.storage_bytes == len(SPEECH)
     assert feedback.seen[0].transcript == "The um fox."
 
@@ -207,3 +209,26 @@ def test_word_positions_skip_insertions():
     words = (WordResult("a", 90, "None"), WordResult("b", 10, "UnexpectedBreak"), WordResult("c", 10, "Omission"))
     result = AssessmentResult(1, 1, 1, "", words, 1, "fake", 0)
     assert [(e.word, i) for e, i in word_errors(result)] == [("c", 2)]
+
+
+def test_anthropic_attempt_fills_the_generic_columns_and_not_the_deepseek_ones(client, tenant, db):
+    class Claude(FakeFeedback):
+        def generate(self, data):
+            return FeedbackResult("أحسنت! قراءتك واضحة.", "anthropic", 1000, 50, 40, 35, "anthropic")
+
+    submit(client, tenant)
+    jobs.run_once(db, AssessmentPipeline(FakeProvider(), get_storage(), Claude()))
+    e = db.scalars(select(UsageEntry)).one()
+    assert (e.feedback_provider, e.feedback_tokens_cached, e.feedback_tokens_in, e.feedback_tokens_out) == (
+        "anthropic",
+        1000,
+        50,
+        40,
+    )
+    assert (e.deepseek_tokens_cached, e.deepseek_tokens_uncached, e.deepseek_tokens_out) == (0, 0, 0)
+    usage = client.get(f"/admin/tenants/{tenant['id']}/usage", headers={"X-Admin-Key": "test-admin-key"}).json()
+    assert (usage["feedback_tokens_in"], usage["feedback_tokens_cached"], usage["feedback_tokens_out"]) == (
+        50,
+        1000,
+        40,
+    )

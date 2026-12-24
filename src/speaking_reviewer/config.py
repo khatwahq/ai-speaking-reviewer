@@ -18,7 +18,18 @@ class Settings(BaseSettings):
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60
-    # Student feedback (DeepSeek). Empty key = template-only feedback.
+    # Student feedback: providers tried in this order; the first to answer wins, an error or timeout falls through to
+    # the next, and "template" (no network, always works) ends every chain. A provider without a key is skipped.
+    feedback_providers: str = "anthropic,deepseek,template"
+    # Anthropic (Claude Haiku 5.5). Micro-USD per 1M tokens: $0.10 input, $0.50 output, $0.01 cache read, cache
+    # write 1.25x input. Prompts under 100k tokens. Source: platform.claude.com/docs/en/about-claude/pricing (24 Dec).
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-haiku-5-5"
+    anthropic_price_input_micro_usd: int = 100_000
+    anthropic_price_output_micro_usd: int = 500_000
+    anthropic_price_cache_read_micro_usd: int = 10_000
+    anthropic_price_cache_write_micro_usd: int = 125_000
+    # DeepSeek. Empty key = skipped.
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-flash"
@@ -27,6 +38,15 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+
+    def feedback_chain(self) -> list[str]:
+        """The configured provider names in order. An unknown name stops the service at startup (a typo must not
+        silently turn the AI off)."""
+        names = [n.strip().lower() for n in self.feedback_providers.split(",") if n.strip()]
+        unknown = [n for n in names if n not in ("anthropic", "deepseek", "template")]
+        if unknown:
+            raise RuntimeError("AISR_FEEDBACK_PROVIDERS: unknown provider " + ", ".join(unknown))
+        return names
 
     def require_secrets(self) -> None:
         """Fail fast at startup: without these the service cannot authenticate anyone (names only, never values)."""
@@ -37,6 +57,7 @@ class Settings(BaseSettings):
         ]
         if missing:
             raise RuntimeError("missing required settings: " + ", ".join(missing))
+        self.feedback_chain()
 
 
 @lru_cache

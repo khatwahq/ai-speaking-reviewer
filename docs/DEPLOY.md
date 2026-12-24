@@ -44,7 +44,8 @@ queue locks each job).
 The database (`pgdata`) holds the usage ledger, which is the billing and research record, and the `audio` volume holds the
 recordings. **Never** run `docker compose down -v`, `docker volume rm`, or `docker system prune --volumes` on this host.
 Nothing in the service deletes usage, results or recordings, and no cleanup or retention job may be added without the
-Supervisor's approval. Plain `docker compose down` (no `-v`) and `up -d` are safe.
+Supervisor's approval. The database itself refuses to edit or delete usage rows and the settings history (a trigger); a future
+migration that must rewrite one has to switch that off on purpose, with the same approval. Plain `docker compose down` (no `-v`) and `up -d` are safe.
 
 ## Azure region and cost
 Region: `AISR_AZURE_SPEECH_REGION=southafricanorth` (South Africa North). Cost is estimated at **$1.00 per audio hour**

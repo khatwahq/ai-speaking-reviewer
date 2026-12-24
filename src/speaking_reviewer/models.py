@@ -60,7 +60,7 @@ class Tenant(Base):
 
 
 class TenantSettingChange(Base):
-    """Who changed a setting that costs money, and when. Append only (a database trigger refuses the rest)."""
+    """Who changed which setting of a tenant, and when. Append only (a database trigger refuses the rest)."""
 
     __tablename__ = "tenant_setting_changes"
 
@@ -69,7 +69,7 @@ class TenantSettingChange(Base):
     setting: Mapped[str] = mapped_column(String(64))
     old_value: Mapped[str] = mapped_column(String(200))
     new_value: Mapped[str] = mapped_column(String(200))
-    changed_by: Mapped[str] = mapped_column(String(128))  # the Control Plane's user reference
+    changed_by: Mapped[str] = mapped_column(String(128))  # the Control Plane's user reference, or "tenant-api"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -173,7 +173,9 @@ class MinuteGrant(Base):
 
 
 class UsageEntry(Base):
-    """The usage ledger: one row per assessed attempt. Unique (tenant, idempotency_key) means one charge only."""
+    """The usage ledger: one row per assessed attempt. Unique (tenant, idempotency_key) means one charge only.
+
+    Append only: a database trigger refuses UPDATE, DELETE and TRUNCATE. To correct a client's minutes, add a grant."""
 
     __tablename__ = "usage_ledger"
     __table_args__ = (

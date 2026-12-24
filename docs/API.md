@@ -76,7 +76,7 @@ above zero. An accepted attempt is always finished and charged, even if it ends 
 | `GET /v1/students/{ref}/quota` | | standing |
 | `GET /v1/students/quota?refs=u1,u2` | | tenant standing fields plus `results[]`; 1 to 200 refs |
 | `GET /v1/default-student-limit` | | `{minutes, default_student_ms}` |
-| `PUT /v1/default-student-limit` | `{minutes}` (1 or more) | same; applies to students with no allowance of their own |
+| `PUT /v1/default-student-limit` | `{minutes}` (1 or more) | same; applies to students with no allowance of their own. Each change is kept in the settings history |
 | `PUT /v1/students/{ref}/limit` | `{minutes}` (1 or more) | standing; the student's own monthly allowance, kept across cycles |
 | `PUT /v1/students/{ref}/extra-minutes` | `{minutes}` (0 removes) | standing; extra for the current cycle only. Sets the total, so repeating it adds nothing |
 | `GET /v1/packs` | | `{version, currency, packs:[{id, minutes, price_minor}]}`: the extra-minute packs Khatwa offers this tenant, with prices in minor units (cents) of `currency` (USD). Empty `packs` until the Control Plane sets them |
@@ -97,7 +97,7 @@ quotas and usage.
 
 | Call | Body / query | Answer |
 | --- | --- | --- |
-| `POST/GET /admin/tenants`, `GET/PATCH /admin/tenants/{id}` | name, status (`active`/`suspended`), `cycle_day` 1-31, `pool_minutes`, `default_student_minutes`, `prosody_enabled` (true/false, default false), `changed_by` | the tenant. `prosody_enabled` is a paid Azure add-on (+$0.30 per audio hour): it applies to `en-US` attempts submitted after the change; other locales are assessed without it at the normal rate. `changed_by` (your user reference) is required with it (422 without), except when a tenant is created with it off. Each change is kept with its time and `changed_by`, and the database refuses to edit or delete that history |
+| `POST/GET /admin/tenants`, `GET/PATCH /admin/tenants/{id}` | name, status (`active`/`suspended`), `cycle_day` 1-31, `pool_minutes`, `default_student_minutes`, `prosody_enabled` (true/false, default false), `changed_by` | the tenant. `prosody_enabled` is a paid Azure add-on (+$0.30 per audio hour): it applies to `en-US` attempts submitted after the change; other locales are assessed without it at the normal rate. **`changed_by`** (your user reference, max 128) is required with **every** `PATCH`, and to create a tenant with prosody on: 422 without it. Each field that really changes is kept as old value, new value, time and `changed_by`; the database refuses to edit or delete that history |
 | `POST/GET /admin/tenants/{id}/keys`, `DELETE .../keys/{key_id}` | `POST` takes `{label}` and an optional header `Idempotency-Key` | API keys; the plain key is shown once, only its hash is stored. A repeat of a `POST` with the same `Idempotency-Key` and label answers `200` with the key's metadata and **never the key value**; the same key with a different label is `409`. So a retried request cannot mint a second key, and a lost response needs a new `Idempotency-Key` (or a revoke and re-create) |
 | `GET /admin/tenants/{id}/standing`, `GET /admin/tenants/{id}/usage` | | pool standing; this cycle's attempts, billed ms, feedback tokens (in / cached / out, all providers; the older `deepseek_*` fields are DeepSeek only), cost, storage |
 | `GET /admin/tenants/{id}/packs` | | `{version, currency, packs}` |

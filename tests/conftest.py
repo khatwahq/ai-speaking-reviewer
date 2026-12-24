@@ -38,15 +38,17 @@ def _clean():
     yield
     engine = create_engine(TEST_DB)
     with engine.begin() as c:
-        # The history refuses TRUNCATE; only this cleanup switches that off, inside its own transaction.
-        c.execute(text("ALTER TABLE tenant_setting_changes DISABLE TRIGGER append_only"))
+        # The ledger and the history refuse TRUNCATE; only this cleanup switches that off, inside its own transaction.
+        for table in ("usage_ledger", "tenant_setting_changes"):
+            c.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER append_only"))
         c.execute(
             text(
                 "TRUNCATE provider_health, assessments, usage_ledger, extra_requests, student_limits, api_keys, "
                 "tenants RESTART IDENTITY CASCADE"
             )
         )
-        c.execute(text("ALTER TABLE tenant_setting_changes ENABLE TRIGGER append_only"))
+        for table in ("usage_ledger", "tenant_setting_changes"):
+            c.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER append_only"))
     engine.dispose()
 
 

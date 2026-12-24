@@ -1,13 +1,13 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Backs up the database and the recordings to a directory on this host. It never deletes anything, old backups included.
-#   sh deploy/backup.sh /var/backups/aisr
+#   bash deploy/backup.sh /var/backups/aisr
 # Dumps are kept one per run; recordings never change, so only new ones are copied into one mirror.
-set -eu
+set -euo pipefail
 dest=${1:?usage: backup.sh DIRECTORY}
-cd "$(dirname "$0")"
 umask 077
 mkdir -p "$dest/db" "$dest/audio"
-dest=$(cd "$dest" && pwd)
+dest=$(cd "$dest" && pwd) # before the cd below: a relative DIRECTORY means relative to where the caller is
+cd "$(dirname "${BASH_SOURCE[0]}")"
 compose() { docker compose -f compose.prod.yml --env-file .env "$@"; }
 file="$dest/db/aisr-$(date -u +%Y%m%dT%H%M%SZ).dump"
 # The database first: every recording it mentions is then already on disk when the copy starts.

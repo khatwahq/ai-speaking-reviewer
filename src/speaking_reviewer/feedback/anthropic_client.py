@@ -1,5 +1,6 @@
 """Claude (Haiku 5.5) client for short Arabic student feedback, through the official Anthropic SDK."""
 
+import logging
 import math
 
 import anthropic
@@ -11,6 +12,7 @@ from .prompt import SYSTEM_PROMPT, build_user_message
 # Arabic costs more tokens than English; the prompt asks for at most 60 words. Thinking is off, so this is all output.
 MAX_TOKENS = 400
 _PER_MILLION = 1_000_000
+log = logging.getLogger(__name__)
 
 
 class AnthropicFeedbackClient:
@@ -67,7 +69,18 @@ class AnthropicFeedbackClient:
             text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
         except FeedbackError:
             raise
-        except Exception as exc:  # the SDK's typed errors, timeouts and anything odd; never carry the key
+        except anthropic.APIStatusError as exc:
+            if exc.status_code in (400, 401, 403, 404, 422):
+                # The request itself was refused (a bad parameter, a bad key, a wrong model name): it will fail on
+                # EVERY attempt, so say so loudly instead of silently falling back forever.
+                log.critical(
+                    "OPS_ALERT anthropic feedback request rejected: HTTP %s %s (model %s)",
+                    exc.status_code,
+                    type(exc).__name__,
+                    self._model,
+                )
+            raise FeedbackError(f"Anthropic HTTP {exc.status_code} {type(exc).__name__}") from None
+        except Exception as exc:  # timeouts, network errors and anything odd; never carry the key
             raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}") from None
         p_in, p_out, p_read, p_write = self._prices
         cost = math.ceil((fresh * p_in + write * p_write + read * p_read + out * p_out) / _PER_MILLION)

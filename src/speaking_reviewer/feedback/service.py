@@ -8,6 +8,7 @@ from ..config import Settings, get_settings
 from .anthropic_client import AnthropicFeedbackClient
 from .deepseek import DeepSeekFeedbackClient, FeedbackError
 from .models import FeedbackInput, FeedbackResult
+from .prompt import sent_errors
 from .templates import generic_explanation, render_template
 
 log = logging.getLogger(__name__)
@@ -64,8 +65,10 @@ def build_chain(settings: Settings) -> FeedbackClient | None:
 MAX_EXPLANATION_CHARS = 100  # the prompt asks for 80; a longer one is not a one-liner and is replaced
 
 
-def parse_reply(raw: str) -> tuple[str, dict[int, str]]:
-    """(evaluation, {error id: explanation}) from the model's JSON. A plain-text reply is just the evaluation."""
+def parse_reply(raw: str, valid_ids: set[int] | None = None) -> tuple[str, dict[int, str]]:
+    """(evaluation, {error id: explanation}) from the model's JSON. A plain-text reply is just the evaluation.
+
+    Only ids that were actually sent (`valid_ids`) are accepted; anything else the model invented is dropped."""
     text = raw.strip()
     if text.startswith("```"):
         text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
@@ -79,7 +82,7 @@ def parse_reply(raw: str) -> tuple[str, dict[int, str]]:
         found = body.get("explanations")
         out: dict[int, str] = {}
         for key, value in (found if isinstance(found, dict) else {}).items():
-            if isinstance(value, str) and str(key).isdigit():
+            if isinstance(value, str) and str(key).isdigit() and (valid_ids is None or int(key) in valid_ids):
                 value = value.strip()
                 if value and len(value) <= MAX_EXPLANATION_CHARS and is_mostly_arabic(value):
                     out[int(key)] = value
@@ -111,6 +114,21 @@ def _template(data: FeedbackInput) -> FeedbackResult:
     return FeedbackResult(_template_text(data), "template", provider="template", explanations=_complete(data, {}))
 
 
+def finalize(data: FeedbackInput, result: FeedbackResult) -> FeedbackResult:
+    """What the service stores for one provider reply: the evaluation text and an explanation for every error.
+
+    The reply is JSON (evaluation + explanations); a reply that is not usable becomes the template text, keeping the
+    paid usage. Used by generate_feedback and by scripts/feedback_eval.py, so the comparison shows what is stored."""
+    text, explained = parse_reply(result.text, {i for i, _ in sent_errors(data)})
+    text = text.strip()
+    result = replace(result, text=text, explanations=_complete(data, explained))
+    if not text or len(text) > MAX_CHARS or not is_mostly_arabic(text):
+        log.warning("feedback: unusable model output, using template")
+        # The call was paid for: keep its token and cost fields for metering.
+        return replace(result, text=_template_text(data), source="template", provider=result.provider or result.source)
+    return result
+
+
 def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None) -> FeedbackResult:
     """Never raises: any failure or unusable model output falls back to the template."""
     try:
@@ -118,17 +136,7 @@ def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None)
             client = build_chain(get_settings())
         if client is None:
             return _template(data)
-        result = client.generate(data)
-        text, explained = parse_reply(result.text)
-        text = text.strip()
-        result = replace(result, text=text, explanations=_complete(data, explained))
-        if not text or len(text) > MAX_CHARS or not is_mostly_arabic(text):
-            log.warning("feedback: unusable model output, using template")
-            # The call was paid for: keep its token and cost fields for metering.
-            return replace(
-                result, text=_template_text(data), source="template", provider=result.provider or result.source
-            )
-        return result
+        return finalize(data, client.generate(data))
     except Exception as exc:
         log.warning("feedback: falling back to template (%s)", type(exc).__name__)
         return _template(data)

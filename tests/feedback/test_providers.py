@@ -275,3 +275,39 @@ def test_a_server_error_is_only_a_warning(caplog):
     with caplog.at_level("WARNING"):
         generate_feedback(DATA, FeedbackChain([client_for(lambda req: httpx2.Response(500, text="boom"))]))
     assert not [x for x in caplog.records if x.levelname == "CRITICAL"]
+
+
+def test_only_ids_that_were_sent_are_accepted():
+    from speaking_reviewer.feedback.service import parse_reply
+
+    raw = json.dumps(
+        {"evaluation": GOOD, "explanations": {"0": "صوت الـ i طويل، قصّره.", "7": "كلمة مش موجودة."}}, ensure_ascii=False
+    )
+    assert parse_reply(raw, {0})[1] == {0: "صوت الـ i طويل، قصّره."}
+    assert set(parse_reply(raw)[1]) == {0, 7}  # no filter given: unchanged behaviour
+
+
+def test_finalize_is_what_the_eval_shows_and_stores():
+    from speaking_reviewer.feedback.service import finalize
+
+    raw = FeedbackResult(GOOD_JSON, "anthropic", 0, 10, 20, 5, "anthropic")
+    r = finalize(TWO, raw)
+    assert r.text == GOOD and r.source == "anthropic" and set(r.explanations) == {0, 1}
+    junk = finalize(TWO, FeedbackResult("Great job!", "anthropic", 0, 10, 20, 5, "anthropic"))
+    assert (junk.source, junk.cost_micro_usd) == ("template", 5) and junk.text == render_template(TWO)
+
+
+def test_a_reply_cut_at_max_tokens_is_logged_and_falls_back(caplog):
+    cut = message(text='{"evaluation": "أحسنت', stop="max_tokens")
+    with caplog.at_level("WARNING"):
+        r = generate_feedback(TWO, FeedbackChain([client_for(lambda req: httpx2.Response(200, json=cut))]))
+    assert r.source == "template" and r.cost_micro_usd > 0  # paid, then replaced
+    assert any("cut at max_tokens" in x.getMessage() for x in caplog.records)
+
+
+def test_alert_includes_the_anthropic_message_but_not_the_key(caplog):
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": "thinking is not supported here"}}
+    with caplog.at_level("WARNING"):
+        generate_feedback(DATA, FeedbackChain([client_for(lambda req: httpx2.Response(400, json=body))]))
+    alert = next(x.getMessage() for x in caplog.records if x.levelname == "CRITICAL")
+    assert "thinking is not supported here" in alert and KEY not in alert

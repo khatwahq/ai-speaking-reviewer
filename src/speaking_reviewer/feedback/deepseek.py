@@ -2,12 +2,15 @@
 
 __all__ = ["MAX_TOKENS", "SYSTEM_PROMPT", "DeepSeekFeedbackClient", "FeedbackError", "build_user_message"]
 
+import logging
 import math
 
 import httpx
 
 from .models import FeedbackInput, FeedbackResult
 from .prompt import MAX_TOKENS, SYSTEM_PROMPT, build_user_message
+
+log = logging.getLogger(__name__)
 
 
 class FeedbackError(Exception):
@@ -83,6 +86,8 @@ class DeepSeekFeedbackClient:
             uncached = int(usage.get("prompt_cache_miss_tokens") or 0)
             out = int(usage.get("completion_tokens") or 0)
             try:
+                if body["choices"][0].get("finish_reason") == "length":
+                    log.warning("deepseek feedback reply cut at max_tokens (%s output tokens)", out)
                 text = str(body["choices"][0]["message"]["content"] or "").strip()
             except (KeyError, IndexError, TypeError):
                 text = ""  # still billed: the service rejects it and keeps the usage

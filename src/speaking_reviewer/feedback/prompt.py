@@ -3,7 +3,7 @@
 import json
 from dataclasses import asdict
 
-from .models import FeedbackInput
+from .models import FeedbackInput, WordError
 
 # Constant and always first in the request so DeepSeek context caching hits.
 SYSTEM_PROMPT = (
@@ -27,6 +27,11 @@ MAX_EXPLAINED = 10  # more wrong words than this are summarised by the evaluatio
 MAX_TOKENS = 600  # evaluation (60 words) plus up to MAX_EXPLAINED one-line explanations
 
 
+def sent_errors(data: FeedbackInput) -> list[tuple[int, WordError]]:
+    """The (id, error) pairs the model is asked to explain: id = position in data.word_errors."""
+    return [(i, e) for i, e in enumerate(data.word_errors) if e.error_type not in ("insertion", "none")][:MAX_EXPLAINED]
+
+
 def build_user_message(data: FeedbackInput) -> str:
     """Only scores, the reference text and word errors leave the service.
 
@@ -41,11 +46,7 @@ def build_user_message(data: FeedbackInput) -> str:
             "target_language": data.target_language,
             "reference_text": data.reference_text,
             # id = position in data.word_errors, so the answer maps straight back to the error
-            "word_errors": [
-                {"id": i, **asdict(e)}
-                for i, e in enumerate(data.word_errors)
-                if e.error_type != "insertion" and e.error_type != "none"
-            ][:MAX_EXPLAINED],
+            "word_errors": [{"id": i, **asdict(e)} for i, e in sent_errors(data)],
         },
         ensure_ascii=False,
         sort_keys=True,

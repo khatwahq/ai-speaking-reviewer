@@ -236,6 +236,26 @@ def test_cost_report_splits_by_provider_and_adds_up(client, tenant, db):
     assert report == {"from": None, "to": None, "rows": [{"tenant_id": tenant["id"], **amounts}], "totals": amounts}
 
 
+def test_cost_report_keeps_tenants_apart(client, tenant, db):
+    body = {"slug": "beta", "name": "Beta", "pool_minutes": 100, "default_student_minutes": 20}
+    other = client.post("/admin/tenants", json=body, headers=ADMIN).json()
+    _charge(db, tenant, "a", 100, 7, "anthropic")
+    _charge(db, other, "a", 200, 9, "anthropic")  # the same attempt id in another tenant is another charge
+    _charge(db, other, "b", 300, 5, "deepseek")
+    report = _costs(client)
+    rows = {r["tenant_id"]: r for r in report["rows"]}
+    mine, theirs = rows[tenant["id"]], rows[other["id"]]
+    assert (mine["attempts"], mine["speech_micro_usd"], mine["cost_micro_usd"]) == (1, 100, 107)
+    assert mine["feedback"] == [{"provider": "anthropic", "micro_usd": 7}]
+    assert (theirs["attempts"], theirs["speech_micro_usd"], theirs["cost_micro_usd"]) == (2, 500, 514)
+    assert theirs["feedback"] == [
+        {"provider": "anthropic", "micro_usd": 9},
+        {"provider": "deepseek", "micro_usd": 5},
+    ]
+    assert report["totals"]["feedback"][0] == {"provider": "anthropic", "micro_usd": 16}
+    assert report["totals"]["cost_micro_usd"] == 621
+
+
 def test_cost_report_days_are_local_and_both_included(client, tenant, db):
     # Cairo is UTC+2 in December: 22:00 UTC on the 9th is already the 10th there.
     _charge(db, tenant, "before", 1, 0, "template", datetime(2026, 12, 9, 21, 59, 59, tzinfo=UTC))

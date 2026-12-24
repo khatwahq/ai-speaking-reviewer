@@ -103,6 +103,8 @@ class AssessmentPipeline:
                 feedback_tokens_cached=feedback.tokens_cached,
                 feedback_tokens_out=feedback.tokens_out,
                 cost_micro_usd=result.raw_cost_micro_usd + feedback.cost_micro_usd,
+                speech_cost_micro_usd=result.raw_cost_micro_usd,
+                feedback_cost_micro_usd=feedback.cost_micro_usd,
                 storage_bytes=job.audio_bytes,
             ),
         )

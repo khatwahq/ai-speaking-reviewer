@@ -2,7 +2,7 @@
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
@@ -192,3 +192,74 @@ def test_a_decided_request_cannot_be_flipped_either_way(client, tenant):
     r = client.post(f"/admin/extra-requests/{rejected}/approve", headers=ADMIN)
     assert r.status_code == 409 and r.json()["detail"] == "already rejected"
     assert _limit(client, tenant) == 110 * MIN  # only the approved 10 minutes were added
+
+
+def _costs(client, **params):
+    r = client.get("/admin/reports/costs", params=params, headers=ADMIN)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _charge(db, tenant, key, speech, feedback, provider, at=None):
+    m = ledger.Measurements(
+        "azure",
+        cost_micro_usd=(speech or 0) + (feedback or 0) if speech is not None else 40,
+        feedback_provider=provider,
+        speech_cost_micro_usd=speech,
+        feedback_cost_micro_usd=feedback,
+    )
+    entry, _ = ledger.charge(db, uuid.UUID(tenant["id"]), "s1", key, 7000, m)
+    if at is not None:
+        entry.created_at = at
+        db.commit()
+
+
+def test_cost_report_splits_by_provider_and_adds_up(client, tenant, db):
+    _charge(db, tenant, "a", 100, 7, "anthropic")
+    _charge(db, tenant, "b", 200, 9, "anthropic")
+    _charge(db, tenant, "c", 300, 5, "deepseek")
+    _charge(db, tenant, "d", 400, 0, "template")
+    _charge(db, tenant, "old", None, None, "")  # charged before the split existed: 40, parts unknown
+    amounts = {
+        "attempts": 5,
+        "billed_ms": 35000,
+        "speech_micro_usd": 1000,
+        "feedback": [
+            {"provider": "anthropic", "micro_usd": 16},
+            {"provider": "deepseek", "micro_usd": 5},
+            {"provider": "template", "micro_usd": 0},
+        ],
+        "unsplit_micro_usd": 40,
+        "cost_micro_usd": 1061,
+    }
+    report = _costs(client)  # no dates: lifetime
+    assert report == {"from": None, "to": None, "rows": [{"tenant_id": tenant["id"], **amounts}], "totals": amounts}
+
+
+def test_cost_report_days_are_local_and_both_included(client, tenant, db):
+    # Cairo is UTC+2 in December: 22:00 UTC on the 9th is already the 10th there.
+    _charge(db, tenant, "before", 1, 0, "template", datetime(2026, 12, 9, 21, 59, 59, tzinfo=UTC))
+    _charge(db, tenant, "first", 10, 0, "template", datetime(2026, 12, 9, 22, 0, tzinfo=UTC))
+    _charge(db, tenant, "last", 100, 0, "template", datetime(2026, 12, 10, 21, 59, 59, tzinfo=UTC))
+    _charge(db, tenant, "after", 1000, 0, "template", datetime(2026, 12, 10, 22, 0, tzinfo=UTC))
+    day = "2026-12-10"
+    assert _costs(client, **{"from": day, "to": day})["totals"]["cost_micro_usd"] == 110
+    assert _costs(client, **{"from": day, "to": day, "tz": "UTC"})["totals"]["cost_micro_usd"] == 1100
+    assert _costs(client, **{"from": day})["totals"]["cost_micro_usd"] == 1110
+    assert _costs(client, to=day)["totals"]["cost_micro_usd"] == 111
+    empty = _costs(client, **{"from": "2027-01-01"})
+    assert empty["rows"] == [] and empty["totals"]["cost_micro_usd"] == 0
+
+
+def test_cost_report_refuses_bad_input_and_needs_the_admin_key(client, tenant):
+    bad = (
+        {"tz": "Mars/Base"},
+        {"tz": "../etc/passwd"},
+        {"tz": ""},
+        {"from": "2026-12-11", "to": "2026-12-10"},
+        {"from": "0001-01-01"},
+        {"to": "9999-12-31"},
+    )
+    for params in bad:
+        assert client.get("/admin/reports/costs", params=params, headers=ADMIN).status_code == 422, params
+    assert client.get("/admin/reports/costs", headers=tenant["headers"]).status_code in (401, 403)

@@ -4,8 +4,9 @@ Money is an integer in minor units with a currency (`price_minor` + `currency`);
 """
 
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Annotated, Literal, Self
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -239,3 +240,87 @@ def usage_report(
         **{name: sum(getattr(r, name) for r in rows) for name in UsageTotals.model_fields if name != "currency"}
     )
     return UsageReport(from_date=from_date, to_date=to_date, rows=rows, totals=totals)
+
+
+class FeedbackCost(BaseModel):
+    provider: str  # anthropic / deepseek / template: who was paid
+    micro_usd: int
+
+
+class CostTotals(BaseModel):
+    """speech + every feedback part + unsplit = cost_micro_usd, always."""
+
+    attempts: int = 0
+    billed_ms: int = 0
+    speech_micro_usd: int = 0
+    feedback: list[FeedbackCost] = []
+    unsplit_micro_usd: int = 0  # charged before the split was recorded: the parts are unknown
+    cost_micro_usd: int = 0
+
+
+class CostRow(CostTotals):
+    tenant_id: uuid.UUID
+
+
+class CostReport(BaseModel):
+    from_date: date | None = Field(serialization_alias="from")
+    to_date: date | None = Field(serialization_alias="to")
+    rows: list[CostRow]
+    totals: CostTotals
+
+
+DAY_RANGE = {"ge": date(2000, 1, 1), "le": date(2100, 1, 1)}
+
+
+def _cost_totals(records) -> CostTotals:
+    out = CostTotals()
+    feedback: dict[str, int] = {}
+    for r in records:
+        out.attempts += int(r["attempts"])
+        out.billed_ms += int(r["billed_ms"])
+        out.speech_micro_usd += int(r["speech"])
+        out.cost_micro_usd += int(r["cost"])
+        if r["split_rows"]:
+            feedback[r["feedback_provider"]] = feedback.get(r["feedback_provider"], 0) + int(r["feedback"])
+    out.feedback = [FeedbackCost(provider=p, micro_usd=v) for p, v in sorted(feedback.items())]
+    out.unsplit_micro_usd = out.cost_micro_usd - out.speech_micro_usd - sum(feedback.values())
+    return out
+
+
+@admin_router.get("/reports/costs", response_model=CostReport)
+def cost_report(
+    from_date: Annotated[date | None, Query(alias="from", **DAY_RANGE)] = None,
+    to_date: Annotated[date | None, Query(alias="to", **DAY_RANGE)] = None,
+    tz: Annotated[str, Query(max_length=64)] = "Africa/Cairo",
+    db: Session = Depends(get_session),
+):
+    """What each tenant's attempts cost us, by provider, for the days [from, to] of the charge time in `tz`.
+
+    Leave out `from` and/or `to` for an open range (both = lifetime).
+    """
+    try:
+        zone = ZoneInfo(tz)
+    except (ValueError, OSError, ZoneInfoNotFoundError):
+        raise HTTPException(422, "unknown tz") from None
+    if from_date and to_date and to_date < from_date:
+        raise HTTPException(422, "'to' is before 'from'")
+    q = select(
+        UsageEntry.tenant_id,
+        UsageEntry.feedback_provider,
+        func.count().label("attempts"),
+        func.count(UsageEntry.feedback_cost_micro_usd).label("split_rows"),
+        func.sum(UsageEntry.billed_ms).label("billed_ms"),
+        func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
+        func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
+        func.sum(UsageEntry.cost_micro_usd).label("cost"),
+    ).group_by(UsageEntry.tenant_id, UsageEntry.feedback_provider)
+    if from_date:
+        q = q.where(UsageEntry.created_at >= datetime.combine(from_date, time.min, zone))
+    if to_date:
+        q = q.where(UsageEntry.created_at < datetime.combine(to_date + timedelta(days=1), time.min, zone))
+    records = db.execute(q).mappings().all()
+    by_tenant: dict[uuid.UUID, list] = {}
+    for r in records:
+        by_tenant.setdefault(r["tenant_id"], []).append(r)
+    rows = [CostRow(tenant_id=t, **_cost_totals(rs).model_dump()) for t, rs in sorted(by_tenant.items())]
+    return CostReport(from_date=from_date, to_date=to_date, rows=rows, totals=_cost_totals(records))

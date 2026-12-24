@@ -200,6 +200,8 @@ class Measurements:
     feedback_tokens_in: int = 0
     feedback_tokens_cached: int = 0
     feedback_tokens_out: int = 0
+    speech_cost_micro_usd: int | None = None  # None = not split
+    feedback_cost_micro_usd: int | None = None
 
 
 def charge(
@@ -254,6 +256,8 @@ def charge(
         feedback_tokens_in=m.feedback_tokens_in,
         feedback_tokens_cached=m.feedback_tokens_cached,
         feedback_tokens_out=m.feedback_tokens_out,
+        speech_cost_micro_usd=m.speech_cost_micro_usd,
+        feedback_cost_micro_usd=m.feedback_cost_micro_usd,
     )
     db.add(entry)
     if not commit:  # the tenant lock rules out a concurrent writer of this key

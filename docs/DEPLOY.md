@@ -9,7 +9,7 @@ the panel host and from client servers.
 
 ## First start
 1. Build and publish the image through the release pipeline; pin it by digest in `AISR_IMAGE`.
-2. `sh deploy/init-env.sh` creates `deploy/.env` (mode 600) with fresh random secrets; it never touches an existing one. The owner types
+2. `bash deploy/init-env.sh` creates `deploy/.env` (mode 600) with fresh random secrets; it never touches an existing one. The owner types
    the Azure and Anthropic (and optionally DeepSeek) keys himself. Set an Azure budget alert.
 3. `docker compose -f deploy/compose.prod.yml --env-file deploy/.env up -d`.
 4. The `proxy` service (Caddy) gets the TLS certificate for `AISR_DOMAIN` by itself once the DNS record points here, caps

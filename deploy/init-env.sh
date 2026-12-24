@@ -1,7 +1,7 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Creates deploy/.env from env.example with fresh random secrets. Refuses to touch an existing .env. Prints no secret.
-set -eu
-cd "$(dirname "$0")"
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 [ ! -e .env ] || { echo "deploy/.env already exists: not touched" >&2; exit 1; }
 umask 077
 tmp=$(mktemp .env.XXXXXX)

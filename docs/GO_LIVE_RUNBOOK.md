@@ -25,7 +25,7 @@ repository's `deploy/` directory and nothing else. If the package is private, lo
 packages: `docker login ghcr.io -u <user> --password-stdin` (paste the token, then Ctrl-D).
 
 ```
-cd ~/ai && sh deploy/init-env.sh
+cd ~/ai && bash deploy/init-env.sh
 nano deploy/.env      # AISR_IMAGE, AISR_DOMAIN, AISR_ADMIN_IPS (the Control Plane's IPv4)
 ```
 Then the **owner** types the Azure and Anthropic keys into the same file himself.
@@ -98,7 +98,7 @@ that take 6 s per attempt (3 s scoring + 3 s feedback). The real providers' spee
 ## 8. Backup and restore (ops)
 ```
 sudo install -d -o "$USER" -m 700 /var/backups/aisr
-sh ~/ai/deploy/backup.sh /var/backups/aisr
+bash ~/ai/deploy/backup.sh /var/backups/aisr
 ```
 You must see: `backup ok: ...`. Now prove it restores, into a throwaway database that touches nothing:
 ```
@@ -112,7 +112,7 @@ docker exec aisr-restore psql -tAU postgres -c "$q"; aic exec -T db psql -tAU ai
 docker stop aisr-restore
 ```
 You must see: the same two numbers twice (if students are active, the live count may already be higher). Then schedule it every night (`crontab -e`):
-`30 2 * * * sh $HOME/ai/deploy/backup.sh /var/backups/aisr >> $HOME/ai/backup.log 2>&1`
+`30 2 * * * bash $HOME/ai/deploy/backup.sh /var/backups/aisr >> $HOME/ai/backup.log 2>&1`
 The script never deletes old backups. The copy is on the same server, so it does not survive losing the server.
 
 ## 9. Survive a restart, and tell a human (ops)

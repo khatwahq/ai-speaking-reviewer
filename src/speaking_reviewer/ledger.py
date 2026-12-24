@@ -196,6 +196,10 @@ class Measurements:
     deepseek_tokens_out: int = 0
     cost_micro_usd: int = 0
     storage_bytes: int = 0
+    feedback_provider: str = ""
+    feedback_tokens_in: int = 0
+    feedback_tokens_cached: int = 0
+    feedback_tokens_out: int = 0
 
 
 def charge(
@@ -246,6 +250,10 @@ def charge(
         deepseek_tokens_out=m.deepseek_tokens_out,
         cost_micro_usd=m.cost_micro_usd,
         storage_bytes=m.storage_bytes,
+        feedback_provider=m.feedback_provider,
+        feedback_tokens_in=m.feedback_tokens_in,
+        feedback_tokens_cached=m.feedback_tokens_cached,
+        feedback_tokens_out=m.feedback_tokens_out,
     )
     db.add(entry)
     if not commit:  # the tenant lock rules out a concurrent writer of this key

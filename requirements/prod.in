@@ -6,3 +6,4 @@ alembic
 pydantic-settings
 python-multipart
 httpx
+anthropic

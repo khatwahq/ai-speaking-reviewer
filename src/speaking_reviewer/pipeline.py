@@ -79,6 +79,8 @@ class AssessmentPipeline:
             ),
             self.feedback_client,
         )
+        paid = feedback.provider or feedback.source
+        ds = paid == "deepseek"  # the old deepseek_* columns keep meaning "DeepSeek attempts only"
         return jobs.Outcome(
             result={
                 "scores": scores(result),
@@ -90,9 +92,13 @@ class AssessmentPipeline:
             billed_ms=result.audio_ms,
             measurements=ledger.Measurements(
                 provider=result.provider,
-                deepseek_tokens_cached=feedback.tokens_cached,
-                deepseek_tokens_uncached=feedback.tokens_uncached,
-                deepseek_tokens_out=feedback.tokens_out,
+                deepseek_tokens_cached=feedback.tokens_cached if ds else 0,
+                deepseek_tokens_uncached=feedback.tokens_uncached if ds else 0,
+                deepseek_tokens_out=feedback.tokens_out if ds else 0,
+                feedback_provider=paid,
+                feedback_tokens_in=feedback.tokens_uncached,
+                feedback_tokens_cached=feedback.tokens_cached,
+                feedback_tokens_out=feedback.tokens_out,
                 cost_micro_usd=result.raw_cost_micro_usd + feedback.cost_micro_usd,
                 storage_bytes=job.audio_bytes,
             ),

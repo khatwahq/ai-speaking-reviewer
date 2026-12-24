@@ -143,7 +143,10 @@ class UsageSummary(BaseModel):
     billed_ms: int
     deepseek_tokens_cached: int
     deepseek_tokens_uncached: int
-    deepseek_tokens_out: int
+    deepseek_tokens_out: int  # DeepSeek attempts only; the feedback_* totals below cover every provider
+    feedback_tokens_in: int
+    feedback_tokens_cached: int
+    feedback_tokens_out: int
     cost_micro_usd: int
     storage_bytes: int
 

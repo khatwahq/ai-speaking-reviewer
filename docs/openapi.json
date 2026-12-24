@@ -1056,6 +1056,17 @@
           "overall": {
             "type": "integer",
             "title": "Overall"
+          },
+          "prosody": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prosody"
           }
         },
         "type": "object",

@@ -18,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -53,6 +54,22 @@ class Tenant(Base):
     cycle_day: Mapped[int] = mapped_column(Integer, default=1)
     pool_ms: Mapped[int] = mapped_column(BigInteger)
     default_student_ms: Mapped[int] = mapped_column(BigInteger)
+    # Paid Azure add-on, off unless Khatwa turns it on for this tenant. Applies to attempts submitted from then on.
+    prosody_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TenantSettingChange(Base):
+    """Who changed a setting that costs money, and when. Append only."""
+
+    __tablename__ = "tenant_setting_changes"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), index=True)
+    setting: Mapped[str] = mapped_column(String(64))
+    old_value: Mapped[str] = mapped_column(String(200))
+    new_value: Mapped[str] = mapped_column(String(200))
+    changed_by: Mapped[str | None] = mapped_column(String(128))  # the Control Plane's user reference
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -190,6 +207,9 @@ class UsageEntry(Base):
     speech_cost_micro_usd: Mapped[int | None] = mapped_column(BigInteger)
     feedback_cost_micro_usd: Mapped[int | None] = mapped_column(BigInteger)
     storage_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    prosody_used: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )  # charged at the higher rate
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -230,6 +250,8 @@ class Assessment(Base):
     )
     reference_text: Mapped[str] = mapped_column(Text)
     language: Mapped[str] = mapped_column(String(16), default="en-US")
+    # Decided at submission (tenant setting + locale), so a retry is assessed and charged the same way.
+    prosody: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     criteria: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     # Recording metadata (the file itself lives in audio storage under audio_path).
     audio_path: Mapped[str] = mapped_column(String(300))

@@ -49,8 +49,9 @@ Supervisor's approval. Plain `docker compose down` (no `-v`) and `up -d` are saf
 
 ## Azure region and cost
 Region: `AISR_AZURE_SPEECH_REGION=southafricanorth` (South Africa North). Cost is estimated at **$1.00 per audio hour**
-(standard real-time speech-to-text; pronunciation assessment is billed the same). The **prosody add-on (+$0.30/h) is OFF**
-(the service never sends `EnableProsodyAssessment`) and **turning it on needs the owner's approval** because it adds cost.
+(standard real-time speech-to-text; pronunciation assessment is billed the same). The **prosody add-on (+$0.30/h) is
+OFF by default** and is a setting per tenant: the Control Plane turns it on with `prosody_enabled` (see API.md), and only
+that tenant's en-US attempts then cost **$1.30 per audio hour**. There is no server-wide switch.
 Microsoft's pages list South Africa North with real-time transcription and no regional exclusion for pronunciation
 assessment, but do not confirm it by name: the first real call (smoke tool) is the proof, for each locale used.
 
@@ -62,7 +63,8 @@ startup. Only the provider that answered is charged to the ledger, so an attempt
 is `AISR_ANTHROPIC_MODEL=claude-haiku-5-5` ($0.10 / $0.50 per MTok in/out); its prices are settings
 (`AISR_ANTHROPIC_PRICE_*_MICRO_USD`) so a price change needs no code. The prompt is the same for every provider and never
 carries the transcript. The same call also writes the one-line Arabic note under each wrong word
-(`word_errors[].explanation`). Prompt caching is expected to do nothing (the system prompt is under the 512-token minimum).
+(`word_errors[].explanation`). The system prompt is around
+Claude Haiku's 512-token caching minimum, so it may or may not be cached; the cost is recorded correctly either way.
 To compare quality and cost on 20 fixed attempts, run `PYTHONPATH=src python scripts/feedback_eval.py` with the keys in
 the environment (by hand, never in CI); it writes `docs/feedback-eval.md`.
 

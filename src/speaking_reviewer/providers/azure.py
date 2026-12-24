@@ -22,14 +22,15 @@ from speaking_reviewer.providers.base import (
 log = logging.getLogger(__name__)
 
 # Standard real-time speech-to-text, region South Africa North: $1.00 per audio hour (owner, 24 Dec). Pronunciation
-# assessment is billed as standard speech-to-text. The prosody add-on (+$0.30/h) is NOT used: EnableProsodyAssessment is
-# never sent, and turning it on needs the owner's approval (cost).
-USD_PER_AUDIO_HOUR = 1.00
-MICRO_USD_PER_MS = USD_PER_AUDIO_HOUR * 1_000_000 / 3_600_000  # ~0.2778
+# assessment is billed as standard speech-to-text. The prosody add-on costs $0.30/h more and is requested only for
+# tenants that have it turned on (prosody_enabled, off by default).
+MICRO_USD_PER_HOUR = 1_000_000
+PROSODY_EXTRA_MICRO_USD_PER_HOUR = 300_000
 
 
-def estimate_cost_micro_usd(audio_ms: int) -> int:
-    return round(audio_ms * MICRO_USD_PER_MS)
+def estimate_cost_micro_usd(audio_ms: int, prosody: bool = False) -> int:
+    rate = MICRO_USD_PER_HOUR + (PROSODY_EXTRA_MICRO_USD_PER_HOUR if prosody else 0)
+    return round(audio_ms * rate / 3_600_000)
 
 
 class AzurePronunciationProvider:
@@ -57,7 +58,9 @@ class AzurePronunciationProvider:
     def url(self) -> str:
         return f"https://{self.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
 
-    def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
+    def assess(
+        self, audio: bytes, audio_format: str, reference_text: str, language: str, *, prosody: bool = False
+    ) -> AssessmentResult:
         if audio_format.lower() != "wav":
             raise ProviderPermanentError(f"unsupported audio format: {audio_format}")
         try:
@@ -65,7 +68,7 @@ class AzurePronunciationProvider:
             clip, clip_ms = prepare_audio(audio)
         except AudioError as exc:
             raise ProviderPermanentError(f"invalid audio: {exc}") from None
-        return self._parse(self._post(clip, reference_text, language), clip_ms)
+        return self._parse(self._post(clip, reference_text, language, prosody), clip_ms, prosody)
 
     def ping(self) -> None:
         """The smallest real call: one second of silence, with the same key, region and assessment settings."""
@@ -77,7 +80,7 @@ class AzurePronunciationProvider:
             w.writeframes(bytes(32_000))
         self._post(buf.getvalue(), "hello", "en-US")  # any answer proves it; "nothing recognised" is expected
 
-    def _post(self, clip: bytes, reference_text: str, language: str) -> dict:
+    def _post(self, clip: bytes, reference_text: str, language: str, prosody: bool = False) -> dict:
         info = decode_header(clip)
         config = {
             "ReferenceText": reference_text,
@@ -86,6 +89,8 @@ class AzurePronunciationProvider:
             "Dimension": "Comprehensive",
             "EnableMiscue": True,
         }
+        if prosody:
+            config["EnableProsodyAssessment"] = "True"  # a string, as in Microsoft's example
         headers = {
             "Ocp-Apim-Subscription-Key": self._key,
             "Pronunciation-Assessment": base64.b64encode(json.dumps(config).encode()).decode(),
@@ -119,7 +124,7 @@ class AzurePronunciationProvider:
             raise ProviderTransientError("azure returned an unexpected reply", "bad_reply")
         return data
 
-    def _parse(self, data: dict, audio_ms: int) -> AssessmentResult:
+    def _parse(self, data: dict, audio_ms: int, prosody: bool = False) -> AssessmentResult:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
@@ -130,6 +135,8 @@ class AzurePronunciationProvider:
             raise ProviderPermanentError("azure response has no NBest")
         best = nbest[0]
         pa = best.get("PronunciationAssessment") or best  # scores sit at NBest level in some API versions
+        # Microsoft's samples disagree on where it sits; the add-on is paid for even if Azure gave no score.
+        prosody_score = pa.get("ProsodyScore", best.get("ProsodyScore")) if prosody else None
         words = []
         for w in best.get("Words", []):
             wpa = w.get("PronunciationAssessment") or w  # flat in the REST API, nested in the SDK's JSON
@@ -156,5 +163,6 @@ class AzurePronunciationProvider:
             words=tuple(words),
             audio_ms=audio_ms,
             provider=self.name,
-            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms),
+            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody),
+            prosody=None if prosody_score is None else float(prosody_score),
         )

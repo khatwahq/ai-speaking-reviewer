@@ -10,7 +10,9 @@ class StubProvider:
 
     name = "stub"
 
-    def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
+    def assess(
+        self, audio: bytes, audio_format: str, reference_text: str, language: str, *, prosody: bool = False
+    ) -> AssessmentResult:
         raise ProviderPermanentError("own engine not available")
 
 
@@ -34,7 +36,9 @@ class FakeProvider:
         self.error = error
         self.calls: list[tuple[int, str, str]] = []
 
-    def assess(self, audio: bytes, audio_format: str, reference_text: str, language: str) -> AssessmentResult:
+    def assess(
+        self, audio: bytes, audio_format: str, reference_text: str, language: str, *, prosody: bool = False
+    ) -> AssessmentResult:
         self.calls.append((len(audio), reference_text, language))
         if self.error is not None:
             raise self.error
@@ -48,4 +52,5 @@ class FakeProvider:
             audio_ms=self.audio_ms,
             provider=self.name,
             raw_cost_micro_usd=0,
+            prosody=self.accuracy if prosody else None,
         )

@@ -40,7 +40,7 @@ def _score(value: float) -> int:
     return min(max(round(value), 0), 100)
 
 
-def scores(result: AssessmentResult) -> dict[str, int]:
+def scores(result: AssessmentResult) -> dict[str, int | None]:
     overall = result.overall
     if overall is None:
         overall = (result.accuracy + result.fluency + result.completeness) / 3
@@ -49,6 +49,7 @@ def scores(result: AssessmentResult) -> dict[str, int]:
         "fluency": _score(result.fluency),
         "completeness": _score(result.completeness),
         "overall": _score(overall),
+        "prosody": None if result.prosody is None else _score(result.prosody),
     }
 
 
@@ -68,7 +69,7 @@ class AssessmentPipeline:
     def _assess(self, audio: bytes, job: Assessment) -> AssessmentResult:
         name = "azure_speech" if self.provider.name == "azure" else self.provider.name
         try:
-            result = self.provider.assess(audio, "wav", job.reference_text, job.language)
+            result = self.provider.assess(audio, "wav", job.reference_text, job.language, prosody=job.prosody)
         except ProviderError as exc:
             if exc.code is not None:  # None: the recording was unusable, which says nothing about the provider
                 self.observe(name, exc.code)
@@ -127,5 +128,6 @@ class AssessmentPipeline:
                 speech_cost_micro_usd=result.raw_cost_micro_usd,
                 feedback_cost_micro_usd=feedback.cost_micro_usd,
                 storage_bytes=job.audio_bytes,
+                prosody_used=job.prosody,
             ),
         )

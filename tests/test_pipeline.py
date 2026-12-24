@@ -67,7 +67,7 @@ def test_submit_to_result_and_one_charge(client, tenant, db):
     assert jobs.run_once(db, AssessmentPipeline(azure(handler), get_storage(), feedback))
     body = client.get(f"/v1/assessments/{job_id}", headers=tenant["headers"]).json()
     assert body["status"] == "done" and body["error"] == ""
-    assert body["scores"] == {"accuracy": 70, "fluency": 80, "completeness": 67, "overall": 73}
+    assert body["scores"] == {"accuracy": 70, "fluency": 80, "completeness": 67, "overall": 73, "prosody": None}
     assert all(e.pop("explanation") for e in body["word_errors"])  # one Arabic sentence per wrong word (generic here)
     assert body["word_errors"] == [
         {"word": "um", "type": "insertion", "index": 1},

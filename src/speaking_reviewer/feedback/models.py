@@ -34,3 +34,5 @@ class FeedbackResult:
     tokens_out: int = 0
     cost_micro_usd: int = 0
     provider: str = ""  # who was paid ("" = whoever `source` names); stays set when the text had to be replaced
+    # One short Arabic sentence per wrong word, keyed by its index in FeedbackInput.word_errors (always complete).
+    explanations: dict[int, str] = field(default_factory=dict)

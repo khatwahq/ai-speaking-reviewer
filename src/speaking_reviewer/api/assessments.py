@@ -41,6 +41,9 @@ class WordErrorOut(BaseModel):
     word: str
     type: Literal["mispronunciation", "omission", "insertion"]
     index: int  # 0-based position among the reference words
+    # One short Egyptian-Arabic sentence: what is wrong with the word and how to fix it. Null on results made before
+    # this field existed.
+    explanation: str | None = None
 
 
 class AssessmentOut(BaseModel):

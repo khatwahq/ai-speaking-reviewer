@@ -52,7 +52,7 @@ def test_request_shape_privacy_and_cost():
     r = client_for(handler).generate(DATA)
     body = json.loads(seen[0].content)
     assert str(seen[0].url) == "https://api.anthropic.com/v1/messages"
-    assert body["model"] == "claude-haiku-5-5" and body["max_tokens"] == 400
+    assert body["model"] == "claude-haiku-5-5" and body["max_tokens"] == 900
     assert body["thinking"] == {"type": "disabled"} and body["output_config"] == {"effort": "low"}
     assert "temperature" not in body and "tool_choice" not in body
     # the constant prompt is the system block and is marked cacheable
@@ -180,3 +180,60 @@ def test_eval_script_has_20_fixed_attempts_and_refuses_to_run_without_keys(monke
     monkeypatch.delenv("AISR_DEEPSEEK_API_KEY", raising=False)
     monkeypatch.setattr(mod, "Settings", lambda: settings())
     assert mod.main() == 2 and "environment only" in capsys.readouterr().err
+
+
+GOOD_JSON = json.dumps(
+    {"evaluation": GOOD, "explanations": {"0": "صوت الـ i طويل، قصّره شوية.", "1": "ok"}}, ensure_ascii=False
+)
+TWO = FeedbackInput(
+    70, 60, 90, "t", "The river.", [WordError("river", "mispronunciation", 40), WordError("um", "insertion", 0)], []
+)
+
+
+def test_explanations_come_from_the_same_call_and_fill_gaps_with_generic_sentences():
+    from speaking_reviewer.feedback.templates import generic_explanation
+
+    one = FeedbackResult(GOOD_JSON, "anthropic", 1, 2, 3, 4, "anthropic")
+    r = generate_feedback(TWO, Fake(one))
+    assert r.text == GOOD  # the evaluation, not the JSON
+    assert r.explanations[0] == "صوت الـ i طويل، قصّره شوية."
+    assert r.explanations[1] == generic_explanation("insertion")  # "ok" is not Arabic: replaced
+    assert (r.tokens_out, r.cost_micro_usd) == (3, 4)  # still one call's usage
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        GOOD,
+        "```json\n" + GOOD_JSON + "\n```",
+        '{"evaluation": 5}',
+        "{broken",
+        '{"evaluation": "' + GOOD + '", "explanations": []}',
+    ],
+    ids=["plain-text", "fenced", "bad-type", "broken", "bad-explanations"],
+)
+def test_odd_replies_never_break_and_always_give_every_error_an_explanation(raw):
+    r = generate_feedback(TWO, Fake(FeedbackResult(raw, "anthropic", 0, 1, 1, 1, "anthropic")))
+    assert set(r.explanations) == {0, 1} and all(r.explanations.values())
+    assert r.source in ("anthropic", "template")
+
+
+def test_over_long_explanation_is_replaced():
+    from speaking_reviewer.feedback.templates import generic_explanation
+
+    long = json.dumps({"evaluation": GOOD, "explanations": {"0": "كلمة " * 40}}, ensure_ascii=False)
+    r = generate_feedback(TWO, Fake(FeedbackResult(long, "anthropic", 0, 1, 1, 1, "anthropic")))
+    assert r.explanations[0] == generic_explanation("mispronunciation")
+
+
+def test_template_fallback_has_generic_explanations():
+    r = generate_feedback(TWO, FeedbackChain([Fake(boom=True)]))
+    assert r.source == "template" and set(r.explanations) == {0, 1}
+
+
+def test_prompt_asks_for_json_with_ids_and_ids_are_sent():
+    from speaking_reviewer.feedback.prompt import SYSTEM_PROMPT as P
+
+    assert '"explanations"' in P and "80" in P
+    sent = json.loads(build_user_message(TWO))["word_errors"]
+    assert sent == [{"id": 0, "word": "river", "error_type": "mispronunciation", "accuracy": 40}]

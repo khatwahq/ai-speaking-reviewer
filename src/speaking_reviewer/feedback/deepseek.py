@@ -70,6 +70,7 @@ class DeepSeekFeedbackClient:
             "temperature": 0.7,
             # Thinking is on by default: slower, billed as output, and it ignores temperature.
             "thinking": {"type": "disabled"},
+            "response_format": {"type": "json_object"},
             "stream": False,
         }
         try:

@@ -72,7 +72,7 @@ def test_user_message_has_no_transcript_or_spoken_extras():
     assert "Zelda" not in raw and "my name" not in raw
     msg = json.loads(raw)
     assert set(msg) == {"accuracy", "fluency", "completeness", "target_language", "reference_text", "word_errors"}
-    assert msg["word_errors"] == [{"word": "river", "error_type": "omission", "accuracy": 0}]
+    assert msg["word_errors"] == [{"id": 0, "word": "river", "error_type": "omission", "accuracy": 0}]
 
 
 def test_prompt_is_a_teacher_of_the_target_language_writing_arabic():
@@ -130,7 +130,8 @@ def test_deepseek_request_and_usage():
     for b in bodies:
         assert b["model"] == "deepseek-flash"
         assert b["thinking"] == {"type": "disabled"}
-        assert b["max_tokens"] == MAX_TOKENS == 250
+        assert b["max_tokens"] == MAX_TOKENS == 600
+        assert b["response_format"] == {"type": "json_object"}
         assert b["messages"][0] == {"role": "system", "content": SYSTEM_PROMPT}
         assert b["messages"][1]["role"] == "user"
     assert bodies[0]["messages"][0] == bodies[1]["messages"][0]

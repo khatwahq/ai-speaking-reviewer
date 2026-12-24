@@ -76,3 +76,15 @@ def render_template(data: FeedbackInput) -> str:
     if top_words:
         return f"أحسنت! قراءتك كويسة وواضحة. بس محتاج تراجع نطق {_join(top_words)}. كرّر الكلمات دي شوية وهتبقى ممتاز."
     return "أحسنت! قراءتك كويسة وواضحة. كمّل تدريب وهتوصل لمستوى ممتاز."
+
+
+_GENERIC = {
+    "mispronunciation": "النطق مش واضح كفاية، اسمعها تاني وكرّرها بالراحة.",
+    "omission": "الكلمة دي فاتتك، حاول تنطقها.",
+    "insertion": "الكلمة دي زيادة عن النص، اقرأ النص زي ما هو.",
+}
+
+
+def generic_explanation(error_type: str) -> str:
+    """One fixed Egyptian-Arabic sentence per error type: the fallback when the model gave none for a word."""
+    return _GENERIC.get(error_type, _GENERIC["mispronunciation"])

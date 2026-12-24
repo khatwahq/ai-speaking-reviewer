@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 from dataclasses import replace
@@ -7,7 +8,7 @@ from ..config import Settings, get_settings
 from .anthropic_client import AnthropicFeedbackClient
 from .deepseek import DeepSeekFeedbackClient, FeedbackError
 from .models import FeedbackInput, FeedbackResult
-from .templates import render_template
+from .templates import generic_explanation, render_template
 
 log = logging.getLogger(__name__)
 MAX_CHARS = 400
@@ -60,6 +61,42 @@ def build_chain(settings: Settings) -> FeedbackClient | None:
     return FeedbackChain(clients) if clients else None
 
 
+MAX_EXPLANATION_CHARS = 100  # the prompt asks for 80; a longer one is not a one-liner and is replaced
+
+
+def parse_reply(raw: str) -> tuple[str, dict[int, str]]:
+    """(evaluation, {error id: explanation}) from the model's JSON. A plain-text reply is just the evaluation."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", text).strip()
+    if not text.startswith("{"):
+        return raw.strip(), {}
+    try:
+        body = json.loads(text)
+        evaluation = body.get("evaluation")
+        if not isinstance(evaluation, str):
+            return "", {}
+        found = body.get("explanations")
+        out: dict[int, str] = {}
+        for key, value in (found if isinstance(found, dict) else {}).items():
+            if isinstance(value, str) and str(key).isdigit():
+                value = value.strip()
+                if value and len(value) <= MAX_EXPLANATION_CHARS and is_mostly_arabic(value):
+                    out[int(key)] = value
+        return evaluation.strip(), out
+    except (ValueError, AttributeError):
+        return "", {}
+
+
+def _complete(data: FeedbackInput, got: dict[int, str]) -> dict[int, str]:
+    """An explanation for every error: the model's where it gave a usable one, else the generic sentence."""
+    return {
+        i: got.get(i) or generic_explanation(e.error_type)
+        for i, e in enumerate(data.word_errors)
+        if e.error_type != "none"
+    }
+
+
 LAST_RESORT = "أحسنت! كمّل تدريب وهتتحسن أكتر."
 
 
@@ -71,7 +108,7 @@ def _template_text(data: FeedbackInput) -> str:
 
 
 def _template(data: FeedbackInput) -> FeedbackResult:
-    return FeedbackResult(_template_text(data), "template", provider="template")
+    return FeedbackResult(_template_text(data), "template", provider="template", explanations=_complete(data, {}))
 
 
 def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None) -> FeedbackResult:
@@ -82,7 +119,9 @@ def generate_feedback(data: FeedbackInput, client: FeedbackClient | None = None)
         if client is None:
             return _template(data)
         result = client.generate(data)
-        text = result.text.strip()
+        text, explained = parse_reply(result.text)
+        text = text.strip()
+        result = replace(result, text=text, explanations=_complete(data, explained))
         if not text or len(text) > MAX_CHARS or not is_mostly_arabic(text):
             log.warning("feedback: unusable model output, using template")
             # The call was paid for: keep its token and cost fields for metering.

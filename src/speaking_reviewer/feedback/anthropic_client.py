@@ -8,8 +8,8 @@ from .deepseek import FeedbackError
 from .models import FeedbackInput, FeedbackResult
 from .prompt import SYSTEM_PROMPT, build_user_message
 
-# Arabic costs more tokens than English; the prompt asks for at most 60 words. Thinking is off, so this is all output.
-MAX_TOKENS = 400
+# Arabic costs more tokens than English; evaluation (60 words) + up to 10 one-line explanations. Thinking is off.
+MAX_TOKENS = 900
 _PER_MILLION = 1_000_000
 
 

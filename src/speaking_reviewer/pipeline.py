@@ -84,7 +84,10 @@ class AssessmentPipeline:
         return jobs.Outcome(
             result={
                 "scores": scores(result),
-                "word_errors": [{"word": e.word, "type": e.error_type, "index": i} for e, i in errors],
+                "word_errors": [
+                    {"word": e.word, "type": e.error_type, "index": i, "explanation": feedback.explanations.get(n)}
+                    for n, (e, i) in enumerate(errors)
+                ],
                 "evaluation": feedback.text,
                 "transcript": result.transcript,
                 "billed_ms": result.audio_ms,

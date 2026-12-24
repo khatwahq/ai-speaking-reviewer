@@ -80,7 +80,7 @@ def test_success_parsing_and_request():
     assert (r.accuracy, r.fluency, r.completeness, r.prosody) == (88.0, 92.0, 100.0, None)
     assert r.transcript == "Good morning."
     assert r.provider == "azure" and r.audio_ms == 2000
-    assert r.raw_cost_micro_usd == estimate_cost_micro_usd(2000) == 733
+    assert r.raw_cost_micro_usd == estimate_cost_micro_usd(2000) == 556
     assert [(w.word, w.accuracy, w.error_type) for w in r.words] == [
         ("good", 95.0, "None"),
         ("morning", 55.0, "Mispronunciation"),

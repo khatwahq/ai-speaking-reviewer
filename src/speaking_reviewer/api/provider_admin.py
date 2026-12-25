@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from speaking_reviewer import balances, health, uncharged
@@ -17,7 +17,7 @@ from speaking_reviewer.db import get_session
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
 from speaking_reviewer.locales import PROSODY_LOCALES
-from speaking_reviewer.models import ProviderHealth
+from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth
 from speaking_reviewer.providers.azure import (
     MICRO_USD_PER_HOUR,
     PROSODY_EXTRA_MICRO_USD_PER_HOUR,
@@ -55,6 +55,9 @@ class ProviderOut(BaseModel):
     last_ok_at: datetime | None = None
     last_error_at: datetime | None = None
     last_error_code: str | None = None
+    throttled_since: datetime | None = None  # it has answered 429 since then and recordings wait; null = no
+    waiting: int | None = None  # azure_speech only: recordings Azure could not take yet, for any reason
+    waiting_since: datetime | None = None  # when the oldest of them came in
 
 
 class ProvidersOut(BaseModel):
@@ -159,8 +162,15 @@ def list_providers(db: Session = Depends(get_session)):
     for p in _describe(s):
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))
+            held = (Assessment.status == AssessmentStatus.QUEUED) & (Assessment.free_runs > 0)
+            waiting = select(func.count(), func.min(Assessment.created_at)).where(held)
+            p["waiting"], p["waiting_since"] = db.execute(waiting).one()
         h = seen.get(p["id"])
-        times = {n: getattr(h, n) for n in ("last_ok_at", "last_error_at", "last_error_code")} if h else {}
+        times = (
+            {n: getattr(h, n) for n in ("last_ok_at", "last_error_at", "last_error_code", "throttled_since")}
+            if h
+            else {}
+        )
         out.append(ProviderOut(**p, **times))
     return ProvidersOut(providers=out)
 

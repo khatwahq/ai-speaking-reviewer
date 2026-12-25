@@ -131,7 +131,7 @@ class AzureFreeTier:
                 # The same time as the reservation, so that it is given back to the same month.
                 _note("throttled" if exc.code == "rate_limited" else "refused", -ms, now)
                 self._rest_until = time.monotonic() + REST_SECONDS
-                delay = 60 if exc.code == "rate_limited" else 300
+                delay = exc.delay_seconds if isinstance(exc, ProviderWaitError) else 300
                 raise ProviderWaitError(f"azure free tier refused the call: {exc}", exc.code, delay) from None
 
     def _using(self, tier: str) -> None:

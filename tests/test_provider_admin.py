@@ -68,6 +68,9 @@ def test_status_shows_settings_but_never_a_key(client, configure):
         "last_ok_at": None,
         "last_error_at": None,
         "last_error_code": None,
+        "throttled_since": None,
+        "waiting": 0,
+        "waiting_since": None,
     }
     an, ds = providers["anthropic"], providers["deepseek"]
     assert (an["role"], an["model"], an["key_last4"]) == ("primary", "claude-haiku-5-5", "clau")

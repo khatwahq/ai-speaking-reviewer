@@ -168,13 +168,28 @@ def _complete(db: Session, job: Assessment, claimed: int, counted: int, outcome:
         if not charged:
             _record_dropped(outcome.measurements)
     except Exception as exc:  # the ledger or the database failed: nothing was stored or charged (one transaction)
-        db.rollback()
-        stored = db.scalar(
-            select(Assessment.id).where(
-                Assessment.id == job_id, Assessment.runs == claimed, Assessment.status == AssessmentStatus.DONE
+        try:
+            db.rollback()
+            stored = db.scalar(
+                select(Assessment.id).where(
+                    Assessment.id == job_id, Assessment.runs == claimed, Assessment.status == AssessmentStatus.DONE
+                )
             )
-        )
-        db.rollback()
+            db.rollback()
+        except Exception as again:  # the database is gone: only the log can say what was paid, if it was not stored
+            m = outcome.measurements
+            log.error(
+                "assessment %s: the database failed while charging (%s, %s). If this run was not stored, %s micro-USD "
+                "of %s and %s of %s are in no record; the lease returns the job to the queue",
+                job_id,
+                type(exc).__name__,
+                type(again).__name__,
+                m.speech_cost_micro_usd,
+                m.provider,
+                m.feedback_cost_micro_usd,
+                m.feedback_provider,
+            )
+            return
         if stored:  # the commit went through and only its answer was lost
             log.warning("assessment %s: stored, although the database reported %s", job_id, type(exc).__name__)
             if not charged:

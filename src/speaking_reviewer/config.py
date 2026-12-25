@@ -49,15 +49,28 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+    # OpenAI. Used only when its key is set and "openai" is in AISR_FEEDBACK_PROVIDERS. Micro-USD per 1M tokens: $0.10
+    # input, $0.50 output, $0.01 cached, $0.125 cache write. Source: developers.openai.com/api/docs/pricing (25 Dec).
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-6-luna"
+    openai_price_input_micro_usd: int = 100_000
+    openai_price_output_micro_usd: int = 500_000
+    openai_price_cache_read_micro_usd: int = 10_000
+    openai_price_cache_write_micro_usd: int = 125_000
 
     def feedback_chain(self) -> list[str]:
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not
         silently turn the AI off)."""
         names = [n.strip().lower() for n in self.feedback_providers.split(",") if n.strip()]
-        unknown = [n for n in names if n not in ("anthropic", "deepseek", "template")]
+        unknown = [n for n in names if n not in ("anthropic", "deepseek", "openai", "template")]
         if unknown:
             raise RuntimeError("AISR_FEEDBACK_PROVIDERS: unknown provider " + ", ".join(unknown))
         return names
+
+    @property
+    def uses_openai(self) -> bool:
+        return bool(self.openai_api_key) or "openai" in self.feedback_chain()
 
     def require_secrets(self) -> None:
         """Fail fast at startup: without these the service cannot authenticate anyone (names only, never values)."""
@@ -78,6 +91,7 @@ class Settings(BaseSettings):
             "anthropic_api_key",
             "anthropic_admin_key",
             "deepseek_api_key",
+            "openai_api_key",
         )
         comments = ["AISR_" + name.upper() for name in keys if getattr(self, name).lstrip().startswith("#")]
         if comments:

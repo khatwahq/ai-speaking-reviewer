@@ -8,6 +8,7 @@ from ..health import Observer, ignore
 from .anthropic_client import AnthropicFeedbackClient
 from .deepseek import DeepSeekFeedbackClient, FeedbackError
 from .models import FeedbackInput, FeedbackResult
+from .openai_client import OpenAIFeedbackClient
 from .templates import template_reply
 from .voice import UNHEARD, UNHEARD_TEXT, compose, enforce, level, parse
 
@@ -68,6 +69,7 @@ class FeedbackChain:
 BUILDERS = {
     "anthropic": AnthropicFeedbackClient.from_settings,
     "deepseek": DeepSeekFeedbackClient.from_settings,
+    "openai": OpenAIFeedbackClient.from_settings,
 }
 
 

@@ -14,8 +14,8 @@ from speaking_reviewer.api.billing import ProviderBalance, balance_out
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
-from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
-from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
+from speaking_reviewer.feedback.deepseek import FeedbackError
+from speaking_reviewer.feedback.service import BUILDERS
 from speaking_reviewer.locales import PROSODY_LOCALES
 from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth
 from speaking_reviewer.providers.azure import (
@@ -28,7 +28,7 @@ from speaking_reviewer.providers.registry import azure_provider
 
 router = APIRouter(prefix="/admin/providers", dependencies=[Depends(require_admin)], tags=["admin"])
 
-ProviderId = Literal["azure_speech", "anthropic", "deepseek"]
+ProviderId = Literal["azure_speech", "anthropic", "deepseek", "openai"]
 MIN_KEY_FOR_LAST4 = 16
 
 
@@ -131,6 +131,13 @@ def _describe(s: Settings) -> list[dict]:
             "role": role("deepseek"),
             "model": s.deepseek_model,
         },
+        {
+            "id": "openai",
+            "configured": bool(s.openai_api_key),
+            "key_last4": _last4(s.openai_api_key),
+            "role": role("openai"),
+            "model": s.openai_model,
+        },
     ]
 
 
@@ -160,6 +167,8 @@ def list_providers(db: Session = Depends(get_session)):
     out = []
     s = get_settings()
     for p in _describe(s):
+        if p["id"] == "openai" and not s.uses_openai:
+            continue  # an older panel refuses a list with an id it does not know: show it only once it is used
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))
             held = (Assessment.status == AssessmentStatus.QUEUED) & (Assessment.free_runs > 0)
@@ -189,6 +198,7 @@ def list_balances(db: Session = Depends(get_session)):
         )
         for c in balances.latest_costs(db)
     ]
+    openai = [ProviderMoney(id="openai", billing="prepaid")] if get_settings().uses_openai else []
     return BalancesOut(
         providers=[
             ProviderMoney(id="azure_speech", billing="postpaid"),
@@ -200,6 +210,7 @@ def list_balances(db: Session = Depends(get_session)):
                 granted=deepseek and deepseek.granted,
                 topped_up=deepseek and deepseek.topped_up,
             ),
+            *openai,
         ]
     )
 
@@ -208,9 +219,7 @@ def build_client(provider: ProviderId, s: Settings):
     """The same client the worker uses, so the test proves the same key, region, model and parameters."""
     if provider == "azure_speech":
         return azure_provider(s, timeout=10.0)
-    if provider == "anthropic":
-        return AnthropicFeedbackClient.from_settings(s)
-    return DeepSeekFeedbackClient.from_settings(s)
+    return BUILDERS[provider](s)
 
 
 @router.post(

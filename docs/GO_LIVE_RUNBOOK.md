@@ -10,7 +10,8 @@ Rules for the whole run:
 
 ## 0. Before you start (owner)
 - [ ] Azure Speech resource, tier **S0**, region **South Africa North**, with a monthly budget alert.
-- [ ] Anthropic API key (DeepSeek key optional).
+- [ ] Anthropic API key (DeepSeek and OpenAI keys optional). Before an OpenAI key is typed in: the panel with Control
+      Plane #339 is deployed, and `make voice-check PROVIDER=openai` passed and its texts were read by an Egyptian.
 - [ ] VPS: Ubuntu 24.04, 2 vCPU, 4 GB RAM, 100 GB disk. DNS `A` record for the AI domain to its IPv4, no `AAAA`, "DNS only".
 - [ ] The Control Plane on its server already sends `changed_by` with every tenant edit. **Always deploy the panel first, then this
       service**; the other way round, the panel's edits of minutes, cycle day and status get a 422.

@@ -28,7 +28,7 @@ class FeedbackInput:
 @dataclass(frozen=True)
 class FeedbackResult:
     text: str
-    source: Literal["anthropic", "deepseek", "template"]  # whose words these are
+    source: Literal["anthropic", "deepseek", "openai", "template"]  # whose words these are
     tokens_cached: int = 0  # input tokens served from the provider's prompt cache
     tokens_uncached: int = 0  # input tokens billed at the full rate (the ledger's tokens_in)
     tokens_out: int = 0

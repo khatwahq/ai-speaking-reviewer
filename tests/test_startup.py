@@ -53,7 +53,8 @@ def test_worker_touches_its_heartbeat_file(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "name", ["admin_key", "key_pepper", "azure_speech_key", "anthropic_api_key", "deepseek_api_key"]
+    "name",
+    ["admin_key", "key_pepper", "azure_speech_key", "azure_speech_key_free", "anthropic_api_key", "deepseek_api_key"],
 )
 def test_a_template_comment_is_not_accepted_as_a_key(name):
     values = {"admin_key": "a", "key_pepper": "p", name: "# typed by the owner"}

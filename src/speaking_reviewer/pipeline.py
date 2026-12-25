@@ -4,6 +4,8 @@ No database access here; jobs.run_once commits the returned result and the charg
 transcript for the tenant; feedback.deepseek never sends it out.
 """
 
+from datetime import timedelta
+
 from speaking_reviewer import jobs, ledger, uncharged
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
@@ -17,6 +19,7 @@ from speaking_reviewer.providers import (
     ProviderError,
     ProviderPermanentError,
     ProviderTransientError,
+    ProviderWaitError,
 )
 from speaking_reviewer.storage import AudioStorage
 
@@ -85,6 +88,8 @@ class AssessmentPipeline:
         audio = self.storage.read(job.audio_path)
         try:
             result = self._assess(audio, job)
+        except ProviderWaitError as exc:
+            raise jobs.PipelineBlocked(str(exc), timedelta(seconds=exc.delay_seconds)) from None
         except ProviderAuthError as exc:  # before its base class, ProviderTransientError
             raise jobs.PipelineBlocked(str(exc)) from None
         except ProviderTransientError as exc:

@@ -1,5 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +17,12 @@ class Settings(BaseSettings):
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""
+    # S0 = the paid key only. F0 = the free key only: recordings wait at the guard. auto = free until the guard, then
+    # paid. The free resource must be in the same region.
+    azure_speech_tier: Literal["S0", "F0", "auto"] = "S0"
+    azure_speech_key_free: str = ""
+    azure_free_cap_minutes: int = 300  # Microsoft's monthly allowance (5 hours)
+    azure_free_guard_minutes: int = Field(default=280, gt=0)  # where we stop
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60
@@ -59,10 +67,19 @@ class Settings(BaseSettings):
             raise RuntimeError("missing required settings: " + ", ".join(missing))
         # An .env line like `AISR_ADMIN_KEY=   # comment` makes Docker Compose use the comment as the value: a key that
         # anyone who has read the template knows.
-        keys = ("admin_key", "key_pepper", "azure_speech_key", "anthropic_api_key", "deepseek_api_key")
+        keys = (
+            "admin_key",
+            "key_pepper",
+            "azure_speech_key",
+            "azure_speech_key_free",
+            "anthropic_api_key",
+            "deepseek_api_key",
+        )
         comments = ["AISR_" + name.upper() for name in keys if getattr(self, name).lstrip().startswith("#")]
         if comments:
             raise RuntimeError("these settings hold a comment instead of a value: " + ", ".join(comments))
+        if self.azure_free_guard_minutes > self.azure_free_cap_minutes:
+            raise RuntimeError("AISR_AZURE_FREE_GUARD_MINUTES is above AISR_AZURE_FREE_CAP_MINUTES")
         self.feedback_chain()
 
 

@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.exc import DBAPIError
 
-from speaking_reviewer import jobs, uncharged
+from speaking_reviewer import health, jobs, uncharged
 from speaking_reviewer.api import provider_admin
 from speaking_reviewer.config import Settings
-from speaking_reviewer.models import Assessment, AssessmentStatus, AzureFreeUsage, UsageEntry
+from speaking_reviewer.models import Assessment, AssessmentStatus, AzureFreeUsage, ProviderHealth, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.providers import ProviderPermanentError, ProviderWaitError, azure_free, get_provider
 from speaking_reviewer.providers.audio import prepare_audio
@@ -270,3 +270,103 @@ def test_the_connection_test_uses_the_free_tier_and_counts(db):
     azure = Azure()
     assert azure.tier().ping() == 0
     assert azure.tiers == ["F0"] and used_ms(db) == azure_free.PING_MS
+
+
+def test_auto_reports_a_wrong_free_key_and_the_tier_really_used(db, client, monkeypatch):
+    both = {"azure_speech_key_free": FREE, "azure_speech_key": PAID, "azure_speech_tier": "auto"}
+    azure = Azure(free=401)
+    _assess(azure.tier("auto"))
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"]) == ("S0", "auth") and row["free_error_at"]
+    azure.status[FREE] = 200
+    _assess(azure.tier("auto"))
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"], row["free_error_at"]) == ("F0", None, None)
+
+
+def test_after_a_429_auto_shows_s0_only_while_f0_rests(db, client, monkeypatch):
+    both = {"azure_speech_key_free": FREE, "azure_speech_key": PAID, "azure_speech_tier": "auto"}
+    _assess(Azure(free=429).tier("auto"))
+    assert _row(client, monkeypatch, **both)["tier"] == "S0"
+    db.execute(text("UPDATE provider_health SET last_error_at = last_error_at - interval '11 minutes'"))
+    db.commit()
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"]) == ("F0", "rate_limited")
+
+
+@pytest.mark.parametrize("setting", ["auto", "S0"])
+def test_a_429_of_the_paid_tier_waits_too(client, tenant, db, setting):
+    submit(client, tenant)
+    azure, now = Azure(free=429, paid=429), datetime.now(UTC)
+    for _ in range(jobs.MAX_RUNS + 3):
+        provider = azure.tier("auto")
+        job = _run(db, provider if setting == "auto" else provider.paid, now)
+        assert job.status == AssessmentStatus.QUEUED
+        now = job.next_run_at + timedelta(seconds=1)
+    azure.status[PAID] = 200
+    assert _run(db, azure.tier("auto").paid, now).status == AssessmentStatus.DONE
+
+
+def test_the_connection_test_at_the_guard_says_waiting_and_records_no_error(client, db, monkeypatch):
+    _use(db, 280 * MIN)
+    f0 = {"azure_speech_tier": "F0", "azure_speech_key_free": FREE}
+    monkeypatch.setattr(provider_admin, "get_settings", lambda: _settings(**f0))
+    monkeypatch.setattr(provider_admin, "build_client", lambda *_: Azure().tier())
+    r = client.post("/admin/providers/azure_speech/test", headers=ADMIN).json()
+    assert (r["ok"], r["code"]) == (False, "waiting")
+    assert _row(client, monkeypatch, **f0)["last_error_code"] is None
+
+
+def test_one_shared_pause_instead_of_a_call_per_recording(client, tenant, db, caplog):
+    for n in range(5):
+        submit(client, tenant, attempt=f"a{n}")
+    azure = Azure(paid=429)
+    paid = azure.tier("auto").paid
+
+    def round_():
+        due = update(Assessment).where(Assessment.status == AssessmentStatus.QUEUED)
+        assert db.execute(due.values(next_run_at=datetime.now(UTC))).rowcount in (0, 5)
+        db.commit()
+        pipe = AssessmentPipeline(paid, get_storage(), FakeFeedback(), observe=health.record, pause=health.SHARED_PAUSE)
+        while jobs.run_once(db, pipe):
+            pass
+
+    def later(minutes):
+        row = db.get(ProviderHealth, "azure_speech", populate_existing=True)
+        row.throttled_since -= timedelta(minutes=minutes)
+        row.paused_until -= timedelta(minutes=minutes)
+        if row.throttle_alerted_at:
+            row.throttle_alerted_at -= timedelta(minutes=minutes)
+        db.commit()
+
+    round_()
+    round_()
+    assert len(azure.calls) == 1  # five recordings, one call
+    for _ in range(65):
+        later(1)
+        round_()
+    assert len(azure.calls) == 66
+    assert len([r for r in caplog.records if "OPS_ALERT azure_speech has answered 429" in r.getMessage()]) == 2
+    row = client.get("/admin/providers", headers=ADMIN).json()["providers"][0]
+    first = min(db.scalars(select(Assessment.created_at)))
+    assert (row["waiting"], datetime.fromisoformat(row["waiting_since"])) == (5, first)
+    assert datetime.now(UTC) - datetime.fromisoformat(row["throttled_since"]) > timedelta(minutes=64)
+    statuses = select(Assessment.status).execution_options(populate_existing=True)
+    assert set(db.scalars(statuses)) == {AssessmentStatus.QUEUED}  # nobody failed
+
+    azure.status[PAID] = 200
+    later(2)
+    round_()
+    round_()
+    assert set(db.scalars(statuses)) == {AssessmentStatus.DONE}
+    row = client.get("/admin/providers", headers=ADMIN).json()["providers"][0]
+    assert (row["throttled_since"], row["waiting"], row["waiting_since"]) == (None, 0, None)
+
+
+@pytest.mark.parametrize(("header", "seconds"), [("5", 60), ("120", 120), ("99999", 900), ("soon", 60), (None, 60)])
+def test_retry_after_is_honoured_within_a_limit(header, seconds):
+    headers = {"Retry-After": header} if header else {}
+    http = httpx.MockTransport(lambda _: httpx.Response(429, headers=headers))
+    with pytest.raises(ProviderWaitError) as ei:
+        _assess(AzurePronunciationProvider(PAID, "testregion", transport=http))
+    assert ei.value.delay_seconds == seconds

@@ -141,7 +141,19 @@ provider on the panel.
 4. On the panel, test the Azure connection and check that the tier in use is right. Recordings that were waiting are
    marked within about 5 minutes.
 
+With only the free key, the setting must be `F0`: `auto` needs both keys and the workers refuse to start without them.
+With `F0` alone, recordings are still accepted after the free minutes run out, and they may wait until the next month.
+
 ## Update or roll back
+**Once, before the version that brings migrations `0015` and `0016`:** count impossible costs. One such row stops the
+update (cleanly), so if the number is not 0, send it to the AI session first:
+```
+q='SELECT count(*) FROM usage_ledger WHERE LEAST(cost_micro_usd, speech_cost_micro_usd, feedback_cost_micro_usd,
+deepseek_tokens_cached, deepseek_tokens_uncached, deepseek_tokens_out,
+feedback_tokens_in, feedback_tokens_cached, feedback_tokens_out) < 0'
+aic exec -T db psql -tAU aisr -c "$q"
+```
+
 Take a backup (step 8), put the new digest in `AISR_IMAGE`, then `aic pull && aic up -d`. Attempts wait in the queue
 meanwhile. To go back, put the old digest in and repeat, but **ask the AI session first** if the new version changed the
 database (new files in `alembic/versions`).

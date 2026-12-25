@@ -3,6 +3,7 @@ import uuid
 from datetime import date
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from speaking_reviewer import ledger
 from speaking_reviewer.db import get_session
@@ -143,3 +144,19 @@ def test_concurrent_last_minute_attempts_each_charge_once_and_the_next_is_blocke
     with pytest.raises(ledger.StudentQuotaExceeded):
         ledger.check(s, t, "s1", 1000, today=TODAY)
     gen.close()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"cost_micro_usd": 80, "speech_cost_micro_usd": 100, "feedback_cost_micro_usd": -20},
+        {"speech_cost_micro_usd": -1},
+        {"feedback_tokens_out": -5},
+        {"deepseek_tokens_cached": -5},
+    ],
+)
+def test_no_part_of_a_cost_or_token_count_can_be_negative(db, tenant, bad):
+    with pytest.raises(IntegrityError, match="ck_ledger_parts_not_negative"):
+        ledger.charge(db, tid(tenant), "s1", "a", 1000, Measurements(**bad), today=TODAY)
+    db.rollback()
+    ledger.charge(db, tid(tenant), "s1", "a", 1000, Measurements(cost_micro_usd=5), today=TODAY)  # unsplit is allowed

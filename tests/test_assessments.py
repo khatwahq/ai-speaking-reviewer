@@ -338,3 +338,12 @@ def test_the_same_attempt_sent_simultaneously_is_one_job(client, tenant, db):
         replies = list(pool.map(lambda _: submit(client, tenant).json(), range(6)))
     assert len({r["id"] for r in replies}) == 1
     assert len(db.scalars(select(Assessment)).all()) == 1
+
+
+@pytest.mark.parametrize("reference", [" ", "...", "؟", "«»"])
+def test_a_reference_without_a_word_is_refused(client, tenant, reference):
+    data = {"student_ref": "s", "attempt_id": "a", "reference_text": reference}
+    r = client.post(
+        "/v1/assessments", data=data, files={"audio": ("a.wav", b"x", "audio/wav")}, headers=tenant["headers"]
+    )
+    assert (r.status_code, r.json()["detail"]) == (422, "reference_text has no words")

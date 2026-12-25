@@ -17,6 +17,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from speaking_reviewer import health
 from speaking_reviewer.db import get_session
 from speaking_reviewer.models import AzureFreeUsage
 from speaking_reviewer.providers.audio import AudioError, prepare_audio
@@ -30,6 +31,7 @@ LOCK = 7_314_002  # any fixed number: whoever holds it is the one free call in f
 LOCK_WAIT_SECONDS = 30  # with the call itself this stays under the worker's 120 s healthcheck
 PING_MS = 1000
 REFUSED = ("rate_limited", "auth", "no_credit")  # Azure did no work: the minutes are given back
+HEALTH = "azure_free"  # F0's own row in provider_health: with "auto", S0 hides its errors from the main one
 REST_SECONDS = 600.0  # "auto": after a refusal, leave F0 alone this long instead of asking it before every attempt
 
 
@@ -117,15 +119,19 @@ class AzureFreeTier:
                 raise ProviderWaitError("azure free minutes are used up for this month", delay_seconds=300)
             _note("reserved", ms, now)  # its own transaction: it stays even if this process dies during the call
             try:
-                return call(self.free)
+                result = call(self.free)
+                health.record(HEALTH, None)
+                return result
             except ProviderError as exc:
+                if exc.code is not None:
+                    health.record(HEALTH, exc.code)
                 exc.cost_micro_usd = 0  # free, whatever it was
                 if exc.code not in REFUSED:
                     raise
                 # The same time as the reservation, so that it is given back to the same month.
                 _note("throttled" if exc.code == "rate_limited" else "refused", -ms, now)
                 self._rest_until = time.monotonic() + REST_SECONDS
-                delay = 60 if exc.code == "rate_limited" else 300
+                delay = exc.delay_seconds if isinstance(exc, ProviderWaitError) else 300
                 raise ProviderWaitError(f"azure free tier refused the call: {exc}", exc.code, delay) from None
 
     def _using(self, tier: str) -> None:

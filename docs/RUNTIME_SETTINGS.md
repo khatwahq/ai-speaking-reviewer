@@ -5,7 +5,9 @@ while the service runs. `.env` holds the secrets, the server's own facts, and th
 a setting. Names assume that PRs #28 to #35 and the OpenAI adapter are merged.
 
 ## The settings
-"Owner" and "ops" are panel roles. The panel enforces them: this service sees one admin caller and stores who it was.
+"Owner" and "ops" are panel roles. The panel enforces them: this service sees one admin caller and stores who it was. It
+marks each owner-only setting in its answer (`owner_only`), so the panel needs no list of its own.
+Prices are shown here in dollars; the API sends whole micro-dollars, like the rest of it.
 
 ### Service
 
@@ -126,9 +128,22 @@ in the LMS where it is the LMS's part.
 
 | Route | |
 | --- | --- |
-| `GET /admin/settings` | `{version, changed_at, changed_by, settings: {name: {value, default, source: "panel" or "env", problem}}}`. Version 0 = nothing was ever changed |
-| `PATCH /admin/settings` | `{version, changed_by, changes: {name: value or null}}` gives the same object with the new version. 409 `stale_version`, `provider_not_configured`, `model_not_working`; 429 `too_many_checks`; 422 names each setting that is not valid |
-| `GET /admin/settings/history?before=&limit=` | `{changes: [{version, changed_at, changed_by, changes: [{name, before, after}]}]}`, newest first |
+| `GET /admin/settings` | `{version, changed_at, changed_by, settings: {name: {value, default, source: "panel" or "env", problem, owner_only, type, unit, min, max, choices}}}`. Version 0 = nothing was ever changed. With the type and the limits in the answer, the panel can show a setting it does not know yet |
+| `PATCH /admin/settings` | `{version, changed_by, changes: {name: value or null}}` gives the same object with the new version. Errors: see below |
+| `GET /admin/settings/history?before=&limit=` | `{changes: [{version, changed_at, changed_by, changes: [{name, before, after}]}]}`, newest first. Kept forever; it is the only place with the old and new values |
+
+**Errors of `PATCH`**, always with nothing saved:
+
+| Status | Body | Codes |
+| --- | --- | --- |
+| 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working` |
+| 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `required` |
+| 429 | `{code, settings: [names]}` | `too_many_checks` |
+
+**Time:** an answer takes at most 15 s, also with a model check. If the panel gives up earlier, the change may still have
+been saved: it reads `GET` again and compares the version.
+
+`GET /admin/providers` also gets `service_state`, so the panel does not raise its "recordings wait" alert in a pause.
 
 This replaces the separate `/admin/feedback-chain`: the same rules, with the chain as one setting.
 

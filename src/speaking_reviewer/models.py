@@ -182,6 +182,12 @@ class UsageEntry(Base):
         UniqueConstraint("tenant_id", "idempotency_key"),
         CheckConstraint("billed_ms > 0", name="ck_ledger_positive"),
         CheckConstraint("cost_micro_usd >= 0", name="ck_ledger_cost_not_negative"),
+        CheckConstraint(
+            "speech_cost_micro_usd >= 0 AND feedback_cost_micro_usd >= 0 AND deepseek_tokens_cached >= 0 "
+            "AND deepseek_tokens_uncached >= 0 AND deepseek_tokens_out >= 0 AND feedback_tokens_in >= 0 "
+            "AND feedback_tokens_cached >= 0 AND feedback_tokens_out >= 0",
+            name="ck_ledger_parts_not_negative",
+        ),
         Index("ix_ledger_cycle", "tenant_id", "cycle_start", "student_ref"),
     )
 

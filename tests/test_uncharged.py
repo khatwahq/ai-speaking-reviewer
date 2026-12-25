@@ -1,5 +1,6 @@
 """Calls we paid for and charged to no client: in the provider's total, never in a client's cost."""
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import anthropic
@@ -14,7 +15,7 @@ from speaking_reviewer.feedback import FeedbackInput
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import FeedbackError
 from speaking_reviewer.feedback.service import FeedbackChain
-from speaking_reviewer.models import UnchargedSpend, UsageEntry
+from speaking_reviewer.models import Assessment, AssessmentStatus, UnchargedSpend, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.storage import get_storage
 from tests.conftest import ADMIN
@@ -89,6 +90,78 @@ def test_an_unusable_azure_answer_was_paid_for(client, tenant, db, reply):
     ((name, kind, cost),) = _rows(db)
     assert (name, kind) == ("azure_speech", "failed_call") and cost > 250  # about a second of audio at $1 an hour
     assert db.scalars(select(UsageEntry)).all() == []
+
+
+def _odd(best=None, word=None, **top):
+    """A normal answer with one odd field."""
+    scores = {"AccuracyScore": 80, "FluencyScore": 80, "CompletenessScore": 80}
+    words = [{"Word": "a", "AccuracyScore": 80, "ErrorType": "None", "Phonemes": []} | (word or {})]
+    return {"RecognitionStatus": "Success", "NBest": [scores | {"Display": "a", "Words": words} | (best or {})]} | top
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        _odd({"AccuracyScore": "high"}),
+        _odd({"AccuracyScore": None}),
+        _odd({"FluencyScore": float("nan")}),
+        _odd({"PronScore": float("inf")}),
+        _odd({"Words": "a"}),
+        _odd(word={"AccuracyScore": "high"}),
+        _odd(word={"Phonemes": ["a"]}),
+        _odd(NBest=["text"]),
+        _odd(NBest=[{"Display": "a"}]),  # no scores at all: never shown to the student as 0
+    ],
+)
+def test_an_odd_field_is_counted_and_the_attempt_is_tried_again(client, tenant, db, reply):
+    submit(client, tenant)
+    provider = azure(lambda _: httpx.Response(200, content=json.dumps(reply)))
+    pipeline = AssessmentPipeline(provider, get_storage(), FakeFeedback(), lost=uncharged.record)
+    now = datetime.now(UTC)
+    jobs.run_once(db, pipeline, now)
+    assert db.scalars(select(Assessment)).one().status == AssessmentStatus.QUEUED
+    for i in range(1, jobs.MAX_RUNS):
+        jobs.run_once(db, pipeline, now + timedelta(hours=i))
+    db.rollback()
+    job = db.scalars(select(Assessment)).one()
+    assert (job.status, job.result) == (AssessmentStatus.FAILED, None)  # a failure, never a false score
+    assert [(p, k) for p, k, _ in _rows(db)] == [("azure_speech", "failed_call")] * jobs.MAX_RUNS
+    assert db.scalars(select(UsageEntry)).all() == []
+
+
+@pytest.mark.parametrize(
+    "reply", [_odd({"Words": None}), _odd(word={"ErrorType": None}), _odd(word={"Phonemes": None, "Word": None})]
+)
+def test_a_missing_detail_does_not_cost_the_student_the_result(client, tenant, db, reply):
+    submit(client, tenant)
+    provider = azure(lambda _: httpx.Response(200, json=reply))
+    jobs.run_once(db, AssessmentPipeline(provider, get_storage(), FakeFeedback(), lost=uncharged.record))
+    assert db.scalars(select(Assessment)).one().result["scores"]["accuracy"] == 80
+    assert _rows(db) == []
+
+
+def test_a_commit_whose_answer_was_lost_is_not_counted_twice(client, tenant, db, monkeypatch):
+    submit(client, tenant)
+    commit, seen = db.commit, []
+
+    def lossy():
+        charging = any(isinstance(o, UsageEntry) for o in db.new) or db.info.pop("charging", False)
+        commit()
+        if charging and not seen:
+            seen.append(1)
+            raise RuntimeError("connection lost")
+
+    charge = jobs.ledger.charge
+
+    def marked(*args, **kwargs):
+        db.info["charging"] = True
+        return charge(*args, **kwargs)
+
+    monkeypatch.setattr(jobs.ledger, "charge", marked)
+    monkeypatch.setattr(db, "commit", lossy)
+    jobs.run_once(db, AssessmentPipeline(azure(), get_storage(), FakeFeedback()))
+    assert seen and _rows(db) == [] and len(db.scalars(select(UsageEntry)).all()) == 1
+    assert db.scalars(select(Assessment)).one().status == AssessmentStatus.DONE
 
 
 @pytest.mark.parametrize("status", [401, 429, 500, 400])

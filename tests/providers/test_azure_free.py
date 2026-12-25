@@ -270,3 +270,48 @@ def test_the_connection_test_uses_the_free_tier_and_counts(db):
     azure = Azure()
     assert azure.tier().ping() == 0
     assert azure.tiers == ["F0"] and used_ms(db) == azure_free.PING_MS
+
+
+def test_auto_reports_a_wrong_free_key_and_the_tier_really_used(db, client, monkeypatch):
+    both = {"azure_speech_key_free": FREE, "azure_speech_key": PAID, "azure_speech_tier": "auto"}
+    azure = Azure(free=401)
+    _assess(azure.tier("auto"))
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"]) == ("S0", "auth") and row["free_error_at"]
+    azure.status[FREE] = 200
+    _assess(azure.tier("auto"))
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"], row["free_error_at"]) == ("F0", None, None)
+
+
+def test_after_a_429_auto_shows_s0_only_while_f0_rests(db, client, monkeypatch):
+    both = {"azure_speech_key_free": FREE, "azure_speech_key": PAID, "azure_speech_tier": "auto"}
+    _assess(Azure(free=429).tier("auto"))
+    assert _row(client, monkeypatch, **both)["tier"] == "S0"
+    db.execute(text("UPDATE provider_health SET last_error_at = last_error_at - interval '11 minutes'"))
+    db.commit()
+    row = _row(client, monkeypatch, **both)
+    assert (row["tier"], row["free_error_code"]) == ("F0", "rate_limited")
+
+
+@pytest.mark.parametrize("setting", ["auto", "S0"])
+def test_a_429_of_the_paid_tier_waits_too(client, tenant, db, setting):
+    submit(client, tenant)
+    azure, now = Azure(free=429, paid=429), datetime.now(UTC)
+    for _ in range(jobs.MAX_RUNS + 3):
+        provider = azure.tier("auto")
+        job = _run(db, provider if setting == "auto" else provider.paid, now)
+        assert job.status == AssessmentStatus.QUEUED
+        now = job.next_run_at + timedelta(seconds=1)
+    azure.status[PAID] = 200
+    assert _run(db, azure.tier("auto").paid, now).status == AssessmentStatus.DONE
+
+
+def test_the_connection_test_at_the_guard_says_waiting_and_records_no_error(client, db, monkeypatch):
+    _use(db, 280 * MIN)
+    f0 = {"azure_speech_tier": "F0", "azure_speech_key_free": FREE}
+    monkeypatch.setattr(provider_admin, "get_settings", lambda: _settings(**f0))
+    monkeypatch.setattr(provider_admin, "build_client", lambda *_: Azure().tier())
+    r = client.post("/admin/providers/azure_speech/test", headers=ADMIN).json()
+    assert (r["ok"], r["code"]) == (False, "waiting")
+    assert _row(client, monkeypatch, **f0)["last_error_code"] is None

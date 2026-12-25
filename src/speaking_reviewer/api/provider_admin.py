@@ -1,6 +1,6 @@
 """Provider status and connection test for the Control Plane. Never returns a key: at most its last 4 characters."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
@@ -22,8 +22,8 @@ from speaking_reviewer.providers.azure import (
     MICRO_USD_PER_HOUR,
     PROSODY_EXTRA_MICRO_USD_PER_HOUR,
 )
-from speaking_reviewer.providers.azure_free import MS_PER_MIN, throttled_24h, used_ms
-from speaking_reviewer.providers.base import ProviderError
+from speaking_reviewer.providers.azure_free import HEALTH, MS_PER_MIN, REST_SECONDS, throttled_24h, used_ms
+from speaking_reviewer.providers.base import ProviderError, ProviderWaitError
 from speaking_reviewer.providers.registry import azure_provider
 
 router = APIRouter(prefix="/admin/providers", dependencies=[Depends(require_admin)], tags=["admin"])
@@ -50,6 +50,8 @@ class ProviderOut(BaseModel):
     free_guard_ms: int | None = None  # where we stop: S0 takes over (auto) or recordings wait (F0)
     free_used_ms: int | None = None  # this calendar month in UTC
     throttled_24h: int | None = None
+    free_error_code: str | None = None  # why F0's last call failed; null once one works again
+    free_error_at: datetime | None = None
     last_ok_at: datetime | None = None
     last_error_at: datetime | None = None
     last_error_code: str | None = None
@@ -129,12 +131,19 @@ def _describe(s: Settings) -> list[dict]:
     ]
 
 
-def _free_tier(db: Session, s: Settings) -> dict:
+def _free_tier(db: Session, s: Settings, free: ProviderHealth | None) -> dict:
     if s.azure_speech_tier == "S0":
         return {"tier": "S0"}
+    code = at = None
+    if free and free.last_error_at and not (free.last_ok_at and free.last_ok_at > free.last_error_at):
+        code, at = free.last_error_code, free.last_error_at
+    resting = at is not None and at > datetime.now(UTC) - timedelta(seconds=REST_SECONDS)
+    refused = code in ("auth", "no_credit") or (code == "rate_limited" and resting)
     guard, used = s.azure_free_guard_minutes * MS_PER_MIN, used_ms(db)
     return {
-        "tier": "S0" if s.azure_speech_tier == "auto" and used >= guard else "F0",
+        "tier": "S0" if s.azure_speech_tier == "auto" and (used >= guard or refused) else "F0",
+        "free_error_code": code,
+        "free_error_at": at,
         "free_cap_ms": s.azure_free_cap_minutes * MS_PER_MIN,
         "free_guard_ms": guard,
         "free_used_ms": used,
@@ -149,7 +158,7 @@ def list_providers(db: Session = Depends(get_session)):
     s = get_settings()
     for p in _describe(s):
         if p["id"] == "azure_speech":
-            p |= _free_tier(db, s)
+            p |= _free_tier(db, s, seen.get(HEALTH))
         h = seen.get(p["id"])
         times = {n: getattr(h, n) for n in ("last_ok_at", "last_error_at", "last_error_code")} if h else {}
         out.append(ProviderOut(**p, **times))
@@ -210,7 +219,11 @@ def test_provider(provider: ProviderId, db: Session = Depends(get_session)):
     try:
         cost = build_client(provider, s).ping()
     except (FeedbackError, ProviderError) as exc:
-        code, cost = exc.code or "error", exc.cost_micro_usd
-    health.record(provider, code)
+        waiting = isinstance(exc, ProviderWaitError) and exc.code is None  # no free place or minutes: nothing was asked
+        code, cost = "waiting" if waiting else exc.code or "error", exc.cost_micro_usd
+    if code != "waiting":
+        health.record(provider, code)
     uncharged.record(provider, "connection_test", cost)
+    if code is None:
+        balances.read_soon(db, provider)
     return ProviderTestOut(ok=code is None, code=code, checked_at=datetime.now(UTC))

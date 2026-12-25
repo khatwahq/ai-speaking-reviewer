@@ -169,6 +169,17 @@ def _complete(db: Session, job: Assessment, claimed: int, counted: int, outcome:
             _record_dropped(outcome.measurements)
     except Exception as exc:  # the ledger or the database failed: nothing was stored or charged (one transaction)
         db.rollback()
+        stored = db.scalar(
+            select(Assessment.id).where(
+                Assessment.id == job_id, Assessment.runs == claimed, Assessment.status == AssessmentStatus.DONE
+            )
+        )
+        db.rollback()
+        if stored:  # the commit went through and only its answer was lost
+            log.warning("assessment %s: stored, although the database reported %s", job_id, type(exc).__name__)
+            if not charged:
+                _record_dropped(outcome.measurements)
+            return
         log.exception("assessment %s: could not store the result and charge", job_id)
         _record_dropped(outcome.measurements)
         # Do not leave the job "processing" until the lease runs out: retry now, within MAX_RUNS. (A retry assesses the

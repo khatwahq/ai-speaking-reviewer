@@ -326,3 +326,33 @@ def test_cost_reports_are_append_only_and_the_route_needs_the_admin_key(client, 
             db.execute(text(sql))
         db.rollback()
     assert client.get("/admin/providers/balances", headers=tenant["headers"]).status_code in (401, 403)
+
+
+def test_the_cost_report_never_follows_a_redirect(monkeypatch):
+    made = []
+    failing = _sdk(lambda _: httpx2.Response(500))
+    real, real_sdk = anthropic.DefaultHttpxClient, anthropic.Anthropic
+    monkeypatch.setattr(anthropic, "DefaultHttpxClient", lambda **kw: made.append(kw) or real(**kw))
+    monkeypatch.setattr(anthropic, "Anthropic", lambda **kw: failing)
+    with pytest.raises(balances.BalanceError):
+        balances.read_anthropic_costs(WITH_ADMIN, datetime(2027, 1, 15, tzinfo=UTC))
+    assert made[0] == {"follow_redirects": False}
+
+    def moved(request):
+        if request.url.host == "other.example":
+            return httpx2.Response(200, json=_cost("1"))
+        return httpx2.Response(307, headers={"Location": "https://other.example/cost"})
+
+    http = real(transport=httpx2.MockTransport(moved), follow_redirects=False)
+    sdk = real_sdk(api_key=ADMIN_KEY, max_retries=0, http_client=http)
+    with pytest.raises(balances.BalanceError, match="307"):
+        balances.read_anthropic_costs(WITH_ADMIN, datetime(2027, 1, 15, tzinfo=UTC), sdk)
+
+
+def test_a_connection_test_that_works_ends_the_wait(db):
+    assert not balances.snapshot(db, SETTINGS, _reply(_info(), status=401))
+    assert not balances.snapshot(db, SETTINGS, _reply(_info()))
+    balances.read_soon(db, "azure_speech")
+    assert not balances.snapshot(db, SETTINGS, _reply(_info()))
+    balances.read_soon(db, "deepseek")
+    assert balances.snapshot(db, SETTINGS, _reply(_info()))

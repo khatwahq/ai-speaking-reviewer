@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import logging
+import math
 import wave
 
 import httpx
@@ -17,6 +18,7 @@ from speaking_reviewer.providers.base import (
     ProviderError,
     ProviderPermanentError,
     ProviderTransientError,
+    ProviderWaitError,
     WordResult,
 )
 
@@ -32,6 +34,14 @@ PROSODY_EXTRA_MICRO_USD_PER_HOUR = 300_000
 def estimate_cost_micro_usd(audio_ms: int, prosody: bool = False) -> int:
     rate = MICRO_USD_PER_HOUR + (PROSODY_EXTRA_MICRO_USD_PER_HOUR if prosody else 0)
     return round(audio_ms * rate / 3_600_000)
+
+
+def _number(value) -> float:
+    """A finite number, or an error: a missing or odd score must never reach the student as a real one."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("score")
+    return number
 
 
 class AzurePronunciationProvider:
@@ -70,7 +80,11 @@ class AzurePronunciationProvider:
         except AudioError as exc:
             raise ProviderPermanentError(f"invalid audio: {exc}") from None
         try:
-            return self._parse(self._post(clip, reference_text, language, prosody), clip_ms, prosody)
+            data = self._post(clip, reference_text, language, prosody)
+            try:
+                return self._parse(data, clip_ms, prosody)
+            except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+                raise ProviderTransientError("azure returned an unexpected reply", "bad_reply") from None
         except ProviderError as exc:
             if exc.code in (None, "bad_reply"):  # Azure answered (HTTP 200): it bills the audio sent, used or not
                 exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody)
@@ -115,7 +129,9 @@ class AzurePronunciationProvider:
             raise ProviderTransientError(f"azure transport error: {type(exc).__name__}", "network") from None
 
         status = resp.status_code
-        if status == 429 or status >= 500:
+        if status == 429:  # too many at once (an exam day): the recording waits its turn, whatever the tier
+            raise ProviderWaitError("azure returned HTTP 429", "rate_limited", 60)
+        if status >= 500:
             raise ProviderTransientError(f"azure returned HTTP {status}", http_code(status))
         if status in (401, 403):
             # A bad or rotated key is our fault, not the attempt's: keep it retryable and tell operations.
@@ -145,31 +161,32 @@ class AzurePronunciationProvider:
         # Microsoft's samples disagree on where it sits; the add-on is paid for even if Azure gave no score.
         prosody_score = pa.get("ProsodyScore", best.get("ProsodyScore")) if prosody else None
         words = []
-        for w in best.get("Words", []):
+        for w in best.get("Words") or []:
             wpa = w.get("PronunciationAssessment") or w  # flat in the REST API, nested in the SDK's JSON
             phonemes = tuple(
                 PhonemeResult(
-                    p.get("Phoneme", ""), float((p.get("PronunciationAssessment") or p).get("AccuracyScore", 0))
+                    str(p.get("Phoneme") or ""),
+                    _number((p.get("PronunciationAssessment") or p).get("AccuracyScore") or 0),
                 )
-                for p in w.get("Phonemes", [])
+                for p in w.get("Phonemes") or []
             )
             words.append(
                 WordResult(
-                    word=w.get("Word", ""),
-                    accuracy=float(wpa.get("AccuracyScore", 0)),
-                    error_type=wpa.get("ErrorType", "None"),
+                    word=str(w.get("Word") or ""),
+                    accuracy=_number(wpa.get("AccuracyScore") or 0),  # an omitted word may have none
+                    error_type=str(wpa.get("ErrorType") or "None"),
                     phonemes=phonemes,
                 )
             )
         return AssessmentResult(
-            accuracy=float(pa.get("AccuracyScore", 0)),
-            fluency=float(pa.get("FluencyScore", 0)),
-            completeness=float(pa.get("CompletenessScore", 0)),
-            overall=None if pa.get("PronScore") is None else float(pa["PronScore"]),
-            transcript=best.get("Display") or data.get("DisplayText", ""),
+            accuracy=_number(pa.get("AccuracyScore")),
+            fluency=_number(pa.get("FluencyScore")),
+            completeness=_number(pa.get("CompletenessScore")),
+            overall=None if pa.get("PronScore") is None else _number(pa["PronScore"]),
+            transcript=str(best.get("Display") or data.get("DisplayText") or ""),
             words=tuple(words),
             audio_ms=audio_ms,
             provider=self.name,
             raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody),
-            prosody=None if prosody_score is None else float(prosody_score),
+            prosody=None if prosody_score is None else _number(prosody_score),
         )

@@ -18,6 +18,7 @@ from speaking_reviewer.providers import (
 from speaking_reviewer.providers.azure import AzurePronunciationProvider
 from speaking_reviewer.providers.stub import FakeProvider
 from speaking_reviewer.storage import get_storage
+from tests.feedback.replies import SUMMARY, reply
 from tests.providers.helpers import make_wav
 
 SPEECH = make_wav(lead_ms=500, tone_ms=1000, trail_ms=500)
@@ -29,7 +30,7 @@ class FakeFeedback:
 
     def generate(self, data):
         self.seen.append(data)
-        return FeedbackResult("أحسنت! قراءتك واضحة.", "deepseek", 10, 20, 30, 7)
+        return FeedbackResult(reply(), "deepseek", 10, 20, 30, 7)
 
 
 def submit(client, tenant, audio=SPEECH, attempt="att-1"):
@@ -74,7 +75,7 @@ def test_submit_to_result_and_one_charge(client, tenant, db):
         {"word": "red", "type": "omission", "index": 1},
         {"word": "fox", "type": "mispronunciation", "index": 2},
     ]
-    assert body["evaluation"] == "أحسنت! قراءتك واضحة." and body["transcript"] == "The um fox."
+    assert SUMMARY in body["evaluation"] and body["transcript"] == "The um fox."
     assert sent[0] < len(SPEECH)  # trimmed once, by the provider
     entry = db.scalars(select(UsageEntry)).one()
     assert entry.idempotency_key == "att-1" and entry.student_ref == "stu-1" and entry.provider == "azure"
@@ -216,7 +217,7 @@ def test_word_positions_skip_insertions():
 def test_anthropic_attempt_fills_the_generic_columns_and_not_the_deepseek_ones(client, tenant, db):
     class Claude(FakeFeedback):
         def generate(self, data):
-            return FeedbackResult("أحسنت! قراءتك واضحة.", "anthropic", 1000, 50, 40, 35, "anthropic")
+            return FeedbackResult(reply(), "anthropic", 1000, 50, 40, 35, "anthropic")
 
     submit(client, tenant)
     jobs.run_once(db, AssessmentPipeline(FakeProvider(), get_storage(), Claude()))

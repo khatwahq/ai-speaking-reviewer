@@ -12,8 +12,10 @@ from sqlalchemy import select, text
 from speaking_reviewer import health, jobs
 from speaking_reviewer.api import provider_admin
 from speaking_reviewer.config import Settings
+from speaking_reviewer.feedback import FeedbackInput, FeedbackResult
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
+from speaking_reviewer.feedback.prompt import SCHEMA
 from speaking_reviewer.feedback.service import FeedbackChain
 from speaking_reviewer.models import ProviderHealth, UnchargedSpend, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
@@ -21,6 +23,7 @@ from speaking_reviewer.providers.azure import AzurePronunciationProvider
 from speaking_reviewer.providers.base import ProviderAuthError, ProviderPermanentError, ProviderTransientError
 from speaking_reviewer.storage import get_storage
 from tests.conftest import ADMIN
+from tests.feedback.replies import reply
 from tests.test_pipeline import FakeProvider, submit
 
 AZ, AN, DS = "az-0123456789-azur", "sk-ant-0123456789-clau", "sk-0123456789-deep"
@@ -162,7 +165,8 @@ def test_pings_are_the_smallest_call_with_the_real_parameters():
     assert seen[0].url.host == "southafricanorth.stt.speech.microsoft.com" and len(seen[0].content) < 33_000
     ds, an = json.loads(seen[1].content), json.loads(seen[2].content)
     assert ds["max_tokens"] == an["max_tokens"] == 1
-    assert an["thinking"] == {"type": "disabled"} and an["output_config"] == {"effort": "low"}
+    assert an["thinking"] == {"type": "disabled"} and an["output_config"]["effort"] == "low"
+    assert an["output_config"]["format"] == {"type": "json_schema", "schema": SCHEMA}
 
 
 @pytest.mark.parametrize(
@@ -208,9 +212,10 @@ def test_chain_reports_every_call_it_made():
         name = "deepseek"
 
         def generate(self, data):
-            return "answer"
+            return FeedbackResult(reply(), "deepseek")
 
-    assert FeedbackChain([Down(), Up()], lambda *a: seen.append(a)).generate(None) == "answer"
+    data = FeedbackInput(80, 80, 100, "a", "a")
+    assert FeedbackChain([Down(), Up()], lambda *a: seen.append(a)).generate(data).source == "deepseek"
     assert seen == [("anthropic", "timeout"), ("deepseek", None)]
 
 

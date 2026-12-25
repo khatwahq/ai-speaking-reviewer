@@ -10,12 +10,13 @@ from speaking_reviewer.config import Settings
 from speaking_reviewer.feedback import FeedbackInput, FeedbackResult, WordError, generate_feedback
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import SYSTEM_PROMPT, FeedbackError, build_user_message
+from speaking_reviewer.feedback.prompt import MAX_TOKENS, SCHEMA
 from speaking_reviewer.feedback.service import FeedbackChain, build_chain
-from speaking_reviewer.feedback.templates import render_template
+from tests.feedback.replies import reply
 
 KEY = "sk-ant-fake-test-key"
 DATA = FeedbackInput(70, 60, 90, "my name is Zelda", "The river.", [WordError("river", "mispronunciation", 40)], [])
-GOOD = "أحسنت! حاول تنطق كلمة «river» بوضوح أكتر."
+GOOD = reply()
 
 
 def message(text=GOOD, stop="end_turn", fresh=50, read=0, write=0, out=40):
@@ -52,8 +53,11 @@ def test_request_shape_privacy_and_cost():
     r = client_for(handler).generate(DATA)
     body = json.loads(seen[0].content)
     assert str(seen[0].url) == "https://api.anthropic.com/v1/messages"
-    assert body["model"] == "claude-haiku-5-5" and body["max_tokens"] == 900
-    assert body["thinking"] == {"type": "disabled"} and body["output_config"] == {"effort": "low"}
+    assert body["model"] == "claude-haiku-5-5" and body["max_tokens"] == MAX_TOKENS
+    assert body["thinking"] == {"type": "disabled"} and body["output_config"] == {
+        "effort": "low",
+        "format": {"type": "json_schema", "schema": SCHEMA},
+    }
     assert "temperature" not in body and "tool_choice" not in body
     # the constant prompt is the system block and is marked cacheable
     assert body["system"] == [{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
@@ -136,14 +140,15 @@ def test_first_answer_wins_and_later_providers_are_not_called():
 
 def test_all_providers_down_gives_the_template_free():
     r = generate_feedback(DATA, FeedbackChain([Fake(boom=True), Fake(boom=True)]))
-    assert (r.source, r.text, r.cost_micro_usd, r.tokens_out) == ("template", render_template(DATA), 0, 0)
+    assert (r.source, r.cost_micro_usd, r.tokens_out) == ("template", 0, 0)
 
 
-def test_unusable_reply_keeps_the_paid_usage_and_does_not_call_another_provider():
-    bad = FeedbackResult("Great job, keep going!", "anthropic", 100, 20, 30, 5, "anthropic")
-    d = Fake(paid("deepseek"))
-    r = generate_feedback(DATA, FeedbackChain([Fake(bad), d]))
-    assert (r.source, r.provider, r.cost_micro_usd, d.calls) == ("template", "anthropic", 5, 0)
+def test_an_unusable_answer_is_asked_for_once_more_then_the_next_provider_answers():
+    odd, d, lost = Fake(FeedbackResult("Great job!", "anthropic", 100, 20, 30, 5)), Fake(paid("deepseek")), []
+    odd.name = "anthropic"
+    r = generate_feedback(DATA, FeedbackChain([odd, d], lost=lambda *a: lost.append(a)))
+    assert (odd.calls, d.calls, r.provider, r.cost_micro_usd) == (2, 1, "deepseek", 5)  # charged for one answer
+    assert lost == [("anthropic", "failed_call", 5)] * 2  # the two others are counted, on nobody's bill
 
 
 def settings(**kw):
@@ -173,77 +178,14 @@ def test_default_model_and_prices():
     assert c._model == "claude-haiku-5-5" and c._prices == (100_000, 500_000, 10_000, 125_000)
 
 
-def test_eval_script_has_20_fixed_attempts_and_refuses_to_run_without_keys(monkeypatch, capsys):
-    import importlib.util
-    from pathlib import Path
-
-    spec = importlib.util.spec_from_file_location(
-        "feedback_eval", Path(__file__).resolve().parents[2] / "scripts/feedback_eval.py"
-    )
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    assert len(mod.inputs()) == 20
-    monkeypatch.delenv("AISR_ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.delenv("AISR_DEEPSEEK_API_KEY", raising=False)
-    monkeypatch.setattr(mod, "Settings", lambda: settings())
-    assert mod.main() == 2 and "environment only" in capsys.readouterr().err
-
-
-GOOD_JSON = json.dumps(
-    {"evaluation": GOOD, "explanations": {"0": "صوت الـ i طويل، قصّره شوية.", "1": "ok"}}, ensure_ascii=False
-)
 TWO = FeedbackInput(
     70, 60, 90, "t", "The river.", [WordError("river", "mispronunciation", 40), WordError("um", "insertion", 0)], []
 )
 
 
-def test_explanations_come_from_the_same_call_and_fill_gaps_with_generic_sentences():
-    from speaking_reviewer.feedback.templates import generic_explanation
-
-    one = FeedbackResult(GOOD_JSON, "anthropic", 1, 2, 3, 4, "anthropic")
-    r = generate_feedback(TWO, Fake(one))
-    assert r.text == GOOD  # the evaluation, not the JSON
-    assert r.explanations[0] == "صوت الـ i طويل، قصّره شوية."
-    assert r.explanations[1] == generic_explanation("insertion")  # "ok" is not Arabic: replaced
-    assert (r.tokens_out, r.cost_micro_usd) == (3, 4)  # still one call's usage
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        GOOD,
-        "```json\n" + GOOD_JSON + "\n```",
-        '{"evaluation": 5}',
-        "{broken",
-        '{"evaluation": "' + GOOD + '", "explanations": []}',
-    ],
-    ids=["plain-text", "fenced", "bad-type", "broken", "bad-explanations"],
-)
-def test_odd_replies_never_break_and_always_give_every_error_an_explanation(raw):
-    r = generate_feedback(TWO, Fake(FeedbackResult(raw, "anthropic", 0, 1, 1, 1, "anthropic")))
-    assert set(r.explanations) == {0, 1} and all(r.explanations.values())
-    assert r.source in ("anthropic", "template")
-
-
-def test_over_long_explanation_is_replaced():
-    from speaking_reviewer.feedback.templates import generic_explanation
-
-    long = json.dumps({"evaluation": GOOD, "explanations": {"0": "كلمة " * 40}}, ensure_ascii=False)
-    r = generate_feedback(TWO, Fake(FeedbackResult(long, "anthropic", 0, 1, 1, 1, "anthropic")))
-    assert r.explanations[0] == generic_explanation("mispronunciation")
-
-
 def test_template_fallback_has_generic_explanations():
     r = generate_feedback(TWO, FeedbackChain([Fake(boom=True)]))
     assert r.source == "template" and set(r.explanations) == {0, 1}
-
-
-def test_prompt_asks_for_json_with_ids_and_ids_are_sent():
-    from speaking_reviewer.feedback.prompt import SYSTEM_PROMPT as P
-
-    assert '"explanations"' in P and "80" in P
-    sent = json.loads(build_user_message(TWO))["word_errors"]
-    assert sent == [{"id": 0, "word": "river", "error_type": "mispronunciation", "accuracy": 40}]
 
 
 def test_timeout_is_set_and_a_timeout_falls_through_to_the_next_provider():
@@ -277,31 +219,11 @@ def test_a_server_error_is_only_a_warning(caplog):
     assert not [x for x in caplog.records if x.levelname == "CRITICAL"]
 
 
-def test_only_ids_that_were_sent_are_accepted():
-    from speaking_reviewer.feedback.service import parse_reply
-
-    raw = json.dumps(
-        {"evaluation": GOOD, "explanations": {"0": "صوت الـ i طويل، قصّره.", "7": "كلمة مش موجودة."}}, ensure_ascii=False
-    )
-    assert parse_reply(raw, {0})[1] == {0: "صوت الـ i طويل، قصّره."}
-    assert set(parse_reply(raw)[1]) == {0, 7}  # no filter given: unchanged behaviour
-
-
-def test_finalize_is_what_the_eval_shows_and_stores():
-    from speaking_reviewer.feedback.service import finalize
-
-    raw = FeedbackResult(GOOD_JSON, "anthropic", 0, 10, 20, 5, "anthropic")
-    r = finalize(TWO, raw)
-    assert r.text == GOOD and r.source == "anthropic" and set(r.explanations) == {0, 1}
-    junk = finalize(TWO, FeedbackResult("Great job!", "anthropic", 0, 10, 20, 5, "anthropic"))
-    assert (junk.source, junk.cost_micro_usd) == ("template", 5) and junk.text == render_template(TWO)
-
-
 def test_a_reply_cut_at_max_tokens_is_logged_and_falls_back(caplog):
-    cut = message(text='{"evaluation": "أحسنت', stop="max_tokens")
+    cut = message(text='{"summary": "الجملة', stop="max_tokens")
     with caplog.at_level("WARNING"):
         r = generate_feedback(TWO, FeedbackChain([client_for(lambda req: httpx2.Response(200, json=cut))]))
-    assert r.source == "template" and r.cost_micro_usd > 0  # paid, then replaced
+    assert r.source == "template"
     assert any("cut at max_tokens" in x.getMessage() for x in caplog.records)
 
 

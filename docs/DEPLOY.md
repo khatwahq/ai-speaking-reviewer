@@ -79,15 +79,15 @@ startup. Only the provider that answered is charged to the ledger, so an attempt
 is `AISR_ANTHROPIC_MODEL=claude-haiku-5-5` ($0.10 / $0.50 per MTok in/out); its prices are settings
 (`AISR_ANTHROPIC_PRICE_*_MICRO_USD`) so a price change needs no code. The prompt is the same for every provider and never
 carries the transcript. The same call also writes the one-line Arabic note under each wrong word
-(`word_errors[].explanation`). The system prompt is around
-Claude Haiku's 512-token caching minimum, so it may or may not be cached; the cost is recorded correctly either way.
-To compare quality and cost on 20 fixed attempts, run `PYTHONPATH=src python scripts/feedback_eval.py` with the keys in
-the environment (by hand, never in CI); it writes `docs/feedback-eval.md`.
+(`word_errors[].explanation`). An answer that breaks our rules is asked for once more, then the next provider is tried;
+paid answers that were not used are counted at the provider and charged to nobody.
+**Before a new provider or model goes live**, run `make voice-check PROVIDER=...` with its key in the environment and read
+the texts it writes: see [KHATWA_VOICE.md](KHATWA_VOICE.md).
 
 **Alert to watch:** `docker compose logs worker | grep OPS_ALERT`. `CRITICAL OPS_ALERT anthropic feedback request
 rejected: HTTP 4xx ...: <Anthropic's message>` means Anthropic refuses every request (bad key, wrong model name, an
 unsupported parameter, no credit). Students still get the next provider or the template, but fix it: it repeats on every
-attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and the template text is used.
+attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and counts as an answer that breaks our rules.
 
 ## Operating notes
 - Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty, or when any

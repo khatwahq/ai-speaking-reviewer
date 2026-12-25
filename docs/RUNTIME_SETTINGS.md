@@ -32,8 +32,8 @@ the guard would mean nothing.
 
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
-| `feedback.chain` | `AISR_FEEDBACK_PROVIDERS` | owner, ops | the order the AI providers are tried in; our template is always last and not in the list | 1 to 3 of `anthropic`, `deepseek`, `openai`, each once; one without a key is refused |
-| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (409 `model_not_working`), and comes **together with its prices** |
+| `feedback.chain` | `AISR_FEEDBACK_PROVIDERS` | owner, ops | the order the AI providers are tried in; our template is always last and not in the list | 0 to 3 of `anthropic`, `deepseek`, `openai`, each once; one without a key is refused. An empty list means only our template: scores go on, no AI is paid. It is the way out when every provider is down or too expensive |
+| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices** |
 | `feedback.<provider>.prices` | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, per million tokens: input, output, cached input, and cache write where the provider has one | each above $0, up to $100 |
 | `feedback.max_characters` | fixed in code: 480 | owner | the longest text a student reads | 420 to 480; under 420 one strength and one step to fix no longer fit |
 | `feedback.explained_words` | fixed in code: 10 | owner | wrong words that get their own note from the AI; the others get our fixed sentence | 0 to 10 |
@@ -59,6 +59,14 @@ other, and a wrong mix loses recordings.
 ## How a change works
 - **When:** a worker reads the settings when it starts to mark a recording, and keeps them, prices included, until that
   recording is done. Waiting recordings use the new ones. The API reads them on each request. No restart, no cache.
+- **Recordings already accepted:**
+  - `recording.max_seconds` is checked only when a recording arrives. A longer one that is already waiting is still marked.
+  - A guard set below the minutes already used stops free calls at once. A guard that is raised, or a change to `S0`,
+    lets waiting recordings go on at their next try, at most 5 minutes later (15 if Azure itself asked for a longer wait).
+  - A second try uses the settings of that moment, which may be another model or provider. Paid calls of the first try
+    stay counted at the provider that got them, at the price of that moment.
+- **One text per recording:** the result, its feedback and its ledger row are saved together, once. A pause, a changed
+  order or a second worker cannot write a second one.
 - **Ledger:** each row keeps the cost as it was computed, and old rows never change. New: each row also gets the
   **model** and the **settings version**, so the price used can always be found. (Today it stores the provider, not the
   model.)
@@ -71,7 +79,16 @@ other, and a wrong mix loses recordings.
 - **History:** append-only: who (the panel's opaque user id), when, the version, and each value before and after. No
   secret can be in it, because no secret is a setting.
 
+### Checking a model
+Saving a new model sends one smallest real call. It costs a tiny amount, which is counted at the provider as uncharged.
+At most 5 such checks an hour per provider; more get 429 `too_many_checks`. The call must work: while the provider is
+down no new model can be saved (409 `model_not_working`), and the old one stays. Putting a provider in or out of the
+order needs no call.
+
 ## When something is wrong
+- **The database was restored from a backup:** the settings are the older ones too, and nothing in this service can know
+  it. The panel keeps the highest version it has seen; when it gets a lower one, it warns the owners and shows the
+  difference.
 - **The panel is away or its key is wrong:** nothing changes, the service goes on.
 - **The database is away for a moment:** no recording can be marked then anyway (the queue is in it). When it is back,
   the settings are read again.
@@ -90,14 +107,27 @@ For a wrong price, a provider's outage or a bill that runs away.
 - One being marked at that moment finishes.
 - The LMS gets `notice: "<message>"` beside `status`. Until it shows it, students see what they see today for a waiting
   recording. **This needs a small LMS change.**
-- Nothing expires, fails or becomes 0 because of a pause. When it ends, the oldest are marked first.
+- Nothing expires, fails or becomes 0 because of a pause. When it ends, waiting recordings are marked first come, first
+  served; those that had been tried before may come a few minutes later.
+
+**What could end a waiting recording, checked in both programs on 25 Dec.** Each line gets a test in the settings PR, or
+in the LMS where it is the LMS's part.
+
+| | Today |
+| --- | --- |
+| This service deletes audio | never; it has no clean-up at all |
+| Age of a recording | no limit; waiting does not use up its 5 tries |
+| The LMS stops asking | never; it asks about waiting recordings again and again |
+| The LMS deletes the audio | only of finished recordings: marked ones at once, failed ones after 7 days |
+| Held minutes | **every waiting recording holds minutes, so in a long pause a student or a client can reach the limit, and new recordings are then refused** (429, as always at the limit) |
+| The client's month ends | **the minutes belong to the month in which a recording is marked**, not sent; see question 5 |
 
 ## API (for the panel)
 
 | Route | |
 | --- | --- |
 | `GET /admin/settings` | `{version, changed_at, changed_by, settings: {name: {value, default, source: "panel" or "env", problem}}}`. Version 0 = nothing was ever changed |
-| `PATCH /admin/settings` | `{version, changed_by, changes: {name: value or null}}` gives the same object with the new version. 409 `stale_version`, `provider_not_configured`, `model_not_working`; 422 names each setting that is not valid |
+| `PATCH /admin/settings` | `{version, changed_by, changes: {name: value or null}}` gives the same object with the new version. 409 `stale_version`, `provider_not_configured`, `model_not_working`; 429 `too_many_checks`; 422 names each setting that is not valid |
 | `GET /admin/settings/history?before=&limit=` | `{changes: [{version, changed_at, changed_by, changes: [{name, before, after}]}]}`, newest first |
 
 This replaces the separate `/admin/feedback-chain`: the same rules, with the chain as one setting.
@@ -110,6 +140,10 @@ This replaces the separate `/admin/feedback-chain`: the same rules, with the cha
 2. **During a pause, accept or refuse new recordings?** My advice is to accept, as written above. Refusing keeps the
    queue short but breaks an exam that is running.
 3. **The last 4 characters of a key.** This document says "configured or missing" only, and `GET /admin/providers`
-   still sends them. Remove them? They help to tell two keys apart; they are also part of a secret.
-4. **What January needs.** I would build in this order: the chain, models and prices, then the tier and guard, then the
+   still sends them. Remove them? They help to tell two keys apart; they are also part of a secret. My advice: remove
+   them. "Test connection" shows whether the key works. (A "configured since" date is not known: `.env` has none.)
+4. **What January needs.** I would build in this order: the chain (an empty one allowed), models and prices, then the tier and guard, then the
    pause (with the LMS notice), then the rest. The first two need nothing from the LMS.
+5. **A pause over the end of a client's month.** A recording sent on the last day and marked after the renewal uses the
+   new month's minutes. My advice: keep it. A closed month's report then never changes, and the amounts are small. The
+   other way, charging the month it was sent, is fairer to the student but changes reports that were already read.

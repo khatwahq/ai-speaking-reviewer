@@ -19,7 +19,14 @@ from speaking_reviewer.db import get_session, reset_engine  # noqa: E402
 from speaking_reviewer.main import app  # noqa: E402
 
 ADMIN = {"X-Admin-Key": "test-admin-key"}
-APPEND_ONLY = ("usage_ledger", "tenant_setting_changes", "provider_balances", "uncharged_spend", "azure_free_usage")
+APPEND_ONLY = (
+    "usage_ledger",
+    "tenant_setting_changes",
+    "provider_balances",
+    "uncharged_spend",
+    "azure_free_usage",
+    "provider_cost_reports",
+)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -44,7 +51,8 @@ def _clean():
             c.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER append_only"))
         c.execute(
             text(
-                "TRUNCATE azure_free_usage, uncharged_spend, provider_balances, provider_health, assessments, "
+                "TRUNCATE provider_readings, provider_cost_reports, azure_free_usage, "
+                "uncharged_spend, provider_balances, provider_health, assessments, "
                 "usage_ledger, extra_requests, student_limits, api_keys, tenants RESTART IDENTITY CASCADE"
             )
         )

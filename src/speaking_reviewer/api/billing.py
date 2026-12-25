@@ -5,8 +5,9 @@ Money is an integer in minor units with a currency (`price_minor` + `currency`);
 
 import uuid
 from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from typing import Annotated, Literal, Self
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -289,11 +290,15 @@ def _cost_totals(records) -> CostTotals:
     return out
 
 
+@lru_cache
+def _known_zones() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
 def _zone(tz: str) -> ZoneInfo:
-    try:
-        return ZoneInfo(tz)
-    except (ValueError, OSError, ZoneInfoNotFoundError):
-        raise HTTPException(422, "unknown tz") from None
+    if tz not in _known_zones():  # some files Python opens as a zone ("posixrules") mean nothing to Postgres
+        raise HTTPException(422, "unknown tz")
+    return ZoneInfo(tz)
 
 
 def _report_days(from_date: date, to_date: date, tz: str) -> ZoneInfo:
@@ -374,7 +379,7 @@ class ProviderSpendReport(BaseModel):
     providers: list[ProviderSpend]
 
 
-def _balance(row) -> ProviderBalance | None:
+def balance_out(row) -> ProviderBalance | None:
     return row and ProviderBalance(amount=row.total, currency=row.currency, read_at=row.read_at)
 
 
@@ -426,7 +431,7 @@ def provider_spend(
             uncharged_micro_usd=lost[name],
             first_day=min(days, default=None),
             days=[DaySpend(day=d, micro_usd=v) for d, v in sorted(days.items()) if from_date <= d <= to_date],
-            balance=_balance(read.get(name)),
+            balance=balance_out(read.get(name)),
         )
         for name, days in spent.items()
     ]

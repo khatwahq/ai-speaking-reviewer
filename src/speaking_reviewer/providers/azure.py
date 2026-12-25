@@ -14,6 +14,7 @@ from speaking_reviewer.providers.base import (
     AssessmentResult,
     PhonemeResult,
     ProviderAuthError,
+    ProviderError,
     ProviderPermanentError,
     ProviderTransientError,
     WordResult,
@@ -68,10 +69,15 @@ class AzurePronunciationProvider:
             clip, clip_ms = prepare_audio(audio)
         except AudioError as exc:
             raise ProviderPermanentError(f"invalid audio: {exc}") from None
-        return self._parse(self._post(clip, reference_text, language, prosody), clip_ms, prosody)
+        try:
+            return self._parse(self._post(clip, reference_text, language, prosody), clip_ms, prosody)
+        except ProviderError as exc:
+            if exc.code in (None, "bad_reply"):  # Azure answered (HTTP 200): it bills the audio sent, used or not
+                exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody)
+            raise
 
-    def ping(self) -> None:
-        """The smallest real call: one second of silence, with the same key, region and assessment settings."""
+    def ping(self) -> int:
+        """The smallest real call: one second of silence, with the same key, region and settings. Returns its cost."""
         buf = io.BytesIO()
         with wave.open(buf, "wb") as w:
             w.setnchannels(1)
@@ -79,6 +85,7 @@ class AzurePronunciationProvider:
             w.setframerate(16_000)
             w.writeframes(bytes(32_000))
         self._post(buf.getvalue(), "hello", "en-US")  # any answer proves it; "nothing recognised" is expected
+        return estimate_cost_micro_usd(1000)
 
     def _post(self, clip: bytes, reference_text: str, language: str, prosody: bool = False) -> dict:
         info = decode_header(clip)

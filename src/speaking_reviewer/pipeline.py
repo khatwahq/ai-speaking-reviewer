@@ -4,7 +4,7 @@ No database access here; jobs.run_once commits the returned result and the charg
 transcript for the tenant; feedback.deepseek never sends it out.
 """
 
-from speaking_reviewer import jobs, ledger
+from speaking_reviewer import jobs, ledger, uncharged
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
 from speaking_reviewer.health import Observer, ignore
@@ -60,7 +60,9 @@ class AssessmentPipeline:
         storage: AudioStorage,
         feedback_client: FeedbackClient | None = None,
         observe: Observer = ignore,  # told the outcome of every provider call (the worker records it)
+        lost: uncharged.Recorder = uncharged.ignore,  # told what a call cost that no client is charged for
     ):
+        self.lost = lost
         self.observe = observe
         self.provider = provider
         self.storage = storage
@@ -73,6 +75,8 @@ class AssessmentPipeline:
         except ProviderError as exc:
             if exc.code is not None:  # None: the recording was unusable, which says nothing about the provider
                 self.observe(name, exc.code)
+            if exc.cost_micro_usd:
+                self.lost(name, "failed_call", exc.cost_micro_usd)
             raise
         self.observe(name, None)
         return result
@@ -100,6 +104,7 @@ class AssessmentPipeline:
             ),
             self.feedback_client,
             self.observe,
+            self.lost,
         )
         paid = feedback.provider or feedback.source
         ds = paid == "deepseek"  # the old deepseek_* columns keep meaning "DeepSeek attempts only"

@@ -1,6 +1,7 @@
 # AI Speaking Reviewer: tenant API
 
-For API customers (the LMS). The machine-readable schema is [openapi.json](openapi.json).
+For API customers (the LMS). The machine-readable schema is [openapi.json](openapi.json). Every JSON example on this page is
+checked against the service by a test, field by field, so an example shows exactly the answer you get.
 
 ## Basics
 - Header `X-Api-Key: <key>` on every call. One key belongs to one tenant; it only ever sees that tenant's data.
@@ -29,17 +30,62 @@ different request`); a retry with the same locale, or one that omits it, returns
 429 `detail`: `tenant_quota_exceeded` or `student_quota_exceeded`.
 
 ### `GET /v1/locales`
-`{default, locales: [{locale, language, label}]}`: the allowlist for a dropdown (`label` is e.g. `French (France)`).
+The allowlist for a dropdown (shortened here to one entry):
+
+<!-- answer: GET /v1/locales 200 -->
+```json
+{"default": "en-US", "locales": [{"locale": "fr-FR", "language": "French", "label": "French (France)"}]}
+```
+
 The academy's languages (en-US, en-GB, fr-FR, de-DE, es-ES) come first.
 
 ### `GET /v1/assessments/{id}`
-`{id, attempt_id, status, result, error}`. `status`:
+The answer is **one flat object**: `scores`, `word_errors` and the other result fields are at the top level, beside `status`.
+There is no `result` wrapper. `POST /v1/assessments` answers with the same object, still `queued`. When it is done:
+
+<!-- answer: GET /v1/assessments/{assessment_id} 200 -->
+```json
+{
+  "id": "0b8f6c1e-2f0a-4c39-9d57-6a1f3f1f7a11",
+  "attempt_id": "lms-attempt-481",
+  "status": "done",
+  "locale": "en-US",
+  "scores": {"accuracy": 70, "fluency": 80, "completeness": 67, "overall": 73, "prosody": null},
+  "word_errors": [
+    {"word": "fox", "type": "mispronunciation", "index": 2, "explanation": "النطق مش واضح كفاية، اسمعها تاني وكرّرها بالراحة."}
+  ],
+  "evaluation": "أحسنت! راجع نطق كلمة «fox» وكرّرها بصوت عالي.",
+  "transcript": "The red fax.",
+  "billed_seconds": 1.4,
+  "error": ""
+}
+```
+
+Before that (here just submitted):
+
+<!-- answer: POST /v1/assessments 202 -->
+```json
+{
+  "id": "0b8f6c1e-2f0a-4c39-9d57-6a1f3f1f7a11",
+  "attempt_id": "lms-attempt-481",
+  "status": "queued",
+  "locale": "en-US",
+  "scores": null,
+  "word_errors": [],
+  "evaluation": null,
+  "transcript": null,
+  "billed_seconds": null,
+  "error": ""
+}
+```
+
+`status`:
 - `queued`: waiting.
 - `under_review`: a run has started and the result is not ready yet (including provider retries).
-- `done`: `result` is set.
-- `failed`: given up; `error` says why. Never charged.
+- `done`: `scores`, `evaluation`, `transcript` and `billed_seconds` are set. `word_errors` may still be an empty list: no wrong word.
+- `failed`: given up; `error` says why and the result fields stay `null`. Never charged.
 
-`result` when `done` (the fixed contract):
+**`scores: null` means "no score", never 0.** Show a score only when `status` is `done`.
 
 | Field | Content |
 | --- | --- |
@@ -87,9 +133,93 @@ above zero. An accepted attempt is always finished and charged, even if it ends 
 timeout) and you get the original request back, not a second one. The same key with a different body is `409`
 (`idempotency key reused with a different request`). Keys are per tenant, 1-128 characters.
 
-Standing: `{cycle_start, tenant_limit_ms, tenant_used_ms, tenant_remaining_ms, student_limit_ms, student_used_ms,
-student_remaining_ms, student_extra_ms}` (the student fields are `null` on `GET /v1/quota`). `student_limit_ms` already
-includes `student_extra_ms`.
+### Examples of the answers
+**Standing.** The student fields are `null` on `GET /v1/quota`. `student_limit_ms` already includes `student_extra_ms`.
+
+<!-- answer: GET /v1/quota 200 -->
+```json
+{
+  "cycle_start": "2027-01-01",
+  "tenant_limit_ms": 1200000000,
+  "tenant_used_ms": 84000,
+  "tenant_remaining_ms": 1199916000,
+  "student_limit_ms": null,
+  "student_used_ms": null,
+  "student_remaining_ms": null,
+  "student_extra_ms": null
+}
+```
+
+<!-- answer: GET /v1/students/{student_ref}/quota 200 -->
+```json
+{
+  "cycle_start": "2027-01-01",
+  "tenant_limit_ms": 1200000000,
+  "tenant_used_ms": 84000,
+  "tenant_remaining_ms": 1199916000,
+  "student_limit_ms": 1500000,
+  "student_used_ms": 42000,
+  "student_remaining_ms": 1458000,
+  "student_extra_ms": 300000
+}
+```
+
+The two `PUT /v1/students/{ref}/...` calls answer with the same object. Many students at once:
+
+<!-- answer: GET /v1/students/quota 200 -->
+```json
+{
+  "cycle_start": "2027-01-01",
+  "tenant_limit_ms": 1200000000,
+  "tenant_used_ms": 84000,
+  "tenant_remaining_ms": 1199916000,
+  "results": [
+    {
+      "student_ref": "u1",
+      "student_limit_ms": 1200000,
+      "student_used_ms": 42000,
+      "student_remaining_ms": 1158000,
+      "student_extra_ms": 0
+    }
+  ]
+}
+```
+
+**Default allowance** (the same for `GET` and `PUT`):
+
+<!-- answer: GET /v1/default-student-limit 200 -->
+```json
+{"minutes": 20, "default_student_ms": 1200000}
+```
+
+**Packs.** An object, not a list. `price_minor` is in cents: 3000 is 30.00 USD.
+
+<!-- answer: GET /v1/packs 200 -->
+```json
+{"version": 1, "currency": "USD", "packs": [{"id": "extra-1000", "minutes": 1000, "price_minor": 3000}]}
+```
+
+**Extra requests.** You send `minutes`; the answer has **`ms`** (1000 minutes is 60000000). `POST` answers with one request:
+
+<!-- answer: POST /v1/extra-requests 201 -->
+```json
+{
+  "id": "7f1f1a52-5a0c-4f0e-8f0b-0f3f5b1f2c33",
+  "tenant_id": "3c1b2f7e-90a5-4d55-a0d6-0a8c9f0f4e21",
+  "ms": 60000000,
+  "status": "pending",
+  "note": "exam month",
+  "cycle_start": null,
+  "created_at": "2027-01-10T09:30:00Z",
+  "decided_at": null,
+  "pack_id": "extra-1000",
+  "price_minor": 3000,
+  "currency": "USD"
+}
+```
+
+`GET /v1/extra-requests` is a plain list of the same objects. `cycle_start` and `decided_at` are set once Khatwa decides;
+`pack_id`, `price_minor` and `currency` are `null` for a request made with `minutes`.
 
 ## Control Plane (admin API, header `X-Admin-Key`)
 Not for the LMS. The Control Plane manages tenants, prices and approvals; the service stays the source of truth for

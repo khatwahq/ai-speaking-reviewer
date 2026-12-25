@@ -5,7 +5,7 @@ import signal
 import threading
 from pathlib import Path
 
-from speaking_reviewer import health, jobs
+from speaking_reviewer import balances, health, jobs
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.pipeline import AssessmentPipeline
@@ -45,6 +45,7 @@ def main() -> None:
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())
     log.info("worker started (provider %s)", pipeline.provider.name)
+    threading.Thread(target=balances.keep_reading, args=(stop,), name="balances", daemon=True).start()
     run(pipeline, stop)
     log.info("worker stopped")
 

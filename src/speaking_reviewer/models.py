@@ -227,6 +227,22 @@ class ProviderHealth(Base):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ProviderBalance(Base):
+    """What a provider said our prepaid balance was (see balances.py). Append only, by a database trigger."""
+
+    __tablename__ = "provider_balances"
+    __table_args__ = (Index("ix_provider_balances_latest", "provider", "read_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    provider: Mapped[str] = mapped_column(String(32))
+    currency: Mapped[str] = mapped_column(String(3))
+    # Decimal strings exactly as the provider wrote them. total = granted (free credit) + topped_up.
+    total: Mapped[str] = mapped_column(String(32))
+    granted: Mapped[str] = mapped_column(String(32))
+    topped_up: Mapped[str] = mapped_column(String(32))
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AssessmentStatus(enum.StrEnum):
     QUEUED = "queued"  # waiting (also: waiting for a retry after a provider problem)
     PROCESSING = "processing"

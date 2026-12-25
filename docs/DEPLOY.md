@@ -81,6 +81,9 @@ is `AISR_ANTHROPIC_MODEL=claude-haiku-5-5` ($0.10 / $0.50 per MTok in/out); its 
 carries the transcript. The same call also writes the one-line Arabic note under each wrong word
 (`word_errors[].explanation`). An answer that breaks our rules is asked for once more, then the next provider is tried;
 paid answers that were not used are counted at the provider and charged to nobody.
+OpenAI (`openai`, model `gpt-6-luna`, prices in `AISR_OPENAI_PRICE_*_MICRO_USD`) is a third choice: it needs its key and a
+place in the list. **Deploy the panel with Control Plane #339 first:** an older panel shows every provider as unknown once
+`openai` is in the answer, which happens as soon as its key is set or it is in the list.
 **Before a new provider or model goes live**, run `make voice-check PROVIDER=...` with its key in the environment and read
 the texts it writes: see [KHATWA_VOICE.md](KHATWA_VOICE.md).
 

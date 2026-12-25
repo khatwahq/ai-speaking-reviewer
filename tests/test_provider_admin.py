@@ -92,6 +92,27 @@ def test_roles_follow_the_chain_and_unset_keys_are_not_configured(client, config
     assert not any(p["configured"] for p in providers.values())  # azure has a key but no region
 
 
+def test_openai_is_listed_only_once_it_is_used(client, configure):
+    day = {"from": "2026-12-01", "to": "2026-12-02"}
+
+    def ids():
+        routes = ("/admin/providers", "/admin/providers/balances")
+        return [[p["id"] for p in client.get(r, headers=ADMIN).json()["providers"]] for r in routes]
+
+    configure()
+    assert not any("openai" in found for found in ids())  # the panel in production refuses a list with an unknown id
+    spend = client.get("/admin/reports/provider-spend", params=day, headers=ADMIN).json()["providers"]
+    assert [p["id"] for p in spend] == ["azure_speech", "anthropic", "deepseek"]
+    configure(openai_api_key="openai-key-openai-key")
+    row = _list(client)[0]["openai"]
+    assert (row["role"], row["model"], row["key_last4"]) == ("off", "gpt-6-luna", "-key")
+    assert all("openai" in found for found in ids())
+    configure(openai_api_key="openai-key-openai-key", feedback_providers="openai,anthropic")
+    assert _list(client)[0]["openai"]["role"] == "primary"
+    money = client.get("/admin/providers/balances", headers=ADMIN).json()["providers"][-1]
+    assert (money["id"], money["billing"], money["balance"]) == ("openai", "prepaid", None)
+
+
 def test_admin_key_is_required(client, tenant):
     assert client.get("/admin/providers", headers=tenant["headers"]).status_code in (401, 403)
     assert client.post("/admin/providers/anthropic/test", headers=tenant["headers"]).status_code in (401, 403)
@@ -130,7 +151,8 @@ def test_connection_test_records_the_outcome_and_runs_once_a_minute(client, conf
     assert spent == [("anthropic", "connection_test", 3)]  # the failed one cost nothing
 
     assert client.post("/admin/providers/deepseek/test", headers=ADMIN).status_code == 409  # no key
-    assert client.post("/admin/providers/openai/test", headers=ADMIN).status_code == 422
+    assert client.post("/admin/providers/openai/test", headers=ADMIN).status_code == 409
+    assert client.post("/admin/providers/gemini/test", headers=ADMIN).status_code == 422
 
 
 def _azure(handler):

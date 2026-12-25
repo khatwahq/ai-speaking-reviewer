@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import health
+from speaking_reviewer import health, uncharged
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
@@ -129,8 +129,9 @@ def test_provider(provider: ProviderId, db: Session = Depends(get_session)):
         raise HTTPException(429, "tested less than a minute ago", headers={"Retry-After": "60"})
     code = None
     try:
-        build_client(provider, s).ping()
+        cost = build_client(provider, s).ping()
     except (FeedbackError, ProviderError) as exc:
-        code = exc.code or "error"
+        code, cost = exc.code or "error", exc.cost_micro_usd
     health.record(provider, code)
+    uncharged.record(provider, "connection_test", cost)
     return ProviderTestOut(ok=code is None, code=code, checked_at=datetime.now(UTC))

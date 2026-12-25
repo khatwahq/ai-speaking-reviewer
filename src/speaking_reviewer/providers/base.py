@@ -5,7 +5,11 @@ from typing import Protocol, runtime_checkable
 
 
 class ProviderError(Exception):
-    """Base class for provider failures. `code` (health.py) = what went wrong at the provider; None: not its fault."""
+    """Base class for provider failures. `code` (health.py) = what went wrong at the provider; None: not its fault.
+
+    `cost_micro_usd` is what the call cost us all the same (0: nothing, or unknown)."""
+
+    cost_micro_usd = 0
 
     def __init__(self, message: str = "", code: str | None = None) -> None:
         super().__init__(message)

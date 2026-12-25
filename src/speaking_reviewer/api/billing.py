@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import Date, cast, func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -25,6 +25,7 @@ from speaking_reviewer.models import (
     MinuteGrant,
     Tenant,
     TenantPacks,
+    UnchargedSpend,
     UsageEntry,
 )
 
@@ -344,7 +345,8 @@ class ProviderBalance(BaseModel):
 
 class ProviderSpend(BaseModel):
     id: Literal["azure_speech", "anthropic", "deepseek"]
-    total_micro_usd: int = 0  # lifetime; never goes down (the ledger is append-only)
+    total_micro_usd: int = 0  # lifetime; never goes down (both tables are append-only)
+    uncharged_micro_usd: int = 0  # the part of it that no client was charged for (uncharged.py)
     first_day: date | None = None
     days: list[DaySpend] = []  # only days with spend, inside [from, to]
     balance: ProviderBalance | None = None  # null: no reading
@@ -381,23 +383,32 @@ def provider_spend(
     if (to_date - from_date).days >= MAX_SPEND_DAYS:
         raise HTTPException(422, f"at most {MAX_SPEND_DAYS} days")
     as_of = db.scalar(select(func.now()))
+
+    def day(created_at):
+        return cast(func.timezone(tz, created_at), Date).label("day")
+
     # One query for the totals and the days, so they agree while attempts are being charged.
-    records = db.execute(
-        select(
-            cast(func.timezone(tz, UsageEntry.created_at), Date).label("day"),
-            UsageEntry.provider,
-            UsageEntry.feedback_provider,
-            func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
-            func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
-            func.sum(UsageEntry.cost_micro_usd).label("cost"),
-        )
-        .group_by("day", UsageEntry.provider, UsageEntry.feedback_provider)
-        .order_by("day")
-    ).mappings()
+    charged = select(
+        day(UsageEntry.created_at),
+        literal(False).label("uncharged"),
+        UsageEntry.provider,
+        UsageEntry.feedback_provider,
+        func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
+        func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
+        func.sum(UsageEntry.cost_micro_usd).label("cost"),
+    ).group_by("day", UsageEntry.provider, UsageEntry.feedback_provider)
+    paid = func.sum(UnchargedSpend.micro_usd)
+    not_charged = select(
+        day(UnchargedSpend.created_at), literal(True), UnchargedSpend.provider, literal(""), paid, literal(0), paid
+    ).group_by("day", UnchargedSpend.provider)
+    records = db.execute(union_all(charged, not_charged)).mappings()
     spent: dict[str, dict[date, int]] = {"azure_speech": {}, "anthropic": {}, "deepseek": {}}
+    lost = dict.fromkeys(spent, 0)
     total = 0
     for r in records:
         total += int(r["cost"])
+        if r["uncharged"] and r["provider"] in lost:
+            lost[r["provider"]] += int(r["cost"])
         speech = "azure_speech" if r["provider"] == "azure" else r["provider"]
         for name, amount in ((speech, int(r["speech"])), (r["feedback_provider"], int(r["feedback"]))):
             if amount and name in spent:
@@ -407,8 +418,9 @@ def provider_spend(
         ProviderSpend(
             id=name,
             total_micro_usd=sum(days.values()),
+            uncharged_micro_usd=lost[name],
             first_day=min(days, default=None),
-            days=[DaySpend(day=d, micro_usd=v) for d, v in days.items() if from_date <= d <= to_date],
+            days=[DaySpend(day=d, micro_usd=v) for d, v in sorted(days.items()) if from_date <= d <= to_date],
             balance=_balance(read.get(name)),
         )
         for name, days in spent.items()

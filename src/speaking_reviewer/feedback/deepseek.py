@@ -15,11 +15,14 @@ log = logging.getLogger(__name__)
 
 
 class FeedbackError(Exception):
-    """Any failure talking to a feedback provider. Messages never contain an API key; `code` is one of health.py's."""
+    """Any failure talking to a feedback provider. Messages never contain an API key; `code` is one of health.py's.
 
-    def __init__(self, message: str = "", code: str = "error") -> None:
+    `cost_micro_usd` is what the call cost us all the same (0: nothing, or unknown)."""
+
+    def __init__(self, message: str = "", code: str = "error", cost_micro_usd: int = 0) -> None:
         super().__init__(message)
         self.code = code
+        self.cost_micro_usd = cost_micro_usd
 
 
 _PER_MILLION = 1_000_000
@@ -69,19 +72,27 @@ class DeepSeekFeedbackClient:
             settings.deepseek_price_output_micro_usd,
         )
 
-    def ping(self) -> None:
-        """The smallest real call (one output token) with the same key, model and parameters."""
-        self._post("ping", 1)
+    def ping(self) -> int:
+        """The smallest real call (one output token) with the same key, model and parameters. Returns its cost."""
+        cached, uncached, out = self._usage(self._post("ping", 1))
+        return compute_cost_micro_usd(cached, uncached, out, *self._prices)
+
+    @staticmethod
+    def _usage(body: dict) -> tuple[int, int, int]:
+        """(cached input, other input, output) tokens."""
+        try:
+            usage = body.get("usage") or {}
+            return (
+                int(usage.get("prompt_cache_hit_tokens") or 0),
+                int(usage.get("prompt_cache_miss_tokens") or 0),
+                int(usage.get("completion_tokens") or 0),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", "bad_reply") from None
 
     def generate(self, data: FeedbackInput) -> FeedbackResult:
         body = self._post(build_user_message(data), MAX_TOKENS)
-        try:
-            usage = body.get("usage") or {}
-            cached = int(usage.get("prompt_cache_hit_tokens") or 0)
-            uncached = int(usage.get("prompt_cache_miss_tokens") or 0)
-            out = int(usage.get("completion_tokens") or 0)
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", "bad_reply") from None
+        cached, uncached, out = self._usage(body)
         try:
             if body["choices"][0].get("finish_reason") == "length":
                 log.warning("deepseek feedback reply cut at max_tokens (%s output tokens)", out)

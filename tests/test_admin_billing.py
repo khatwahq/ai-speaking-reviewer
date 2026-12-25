@@ -323,6 +323,7 @@ def test_provider_spend_by_day_and_lifetime(client, tenant, db):
     assert by_id["azure_speech"] == {
         "id": "azure_speech",
         "total_micro_usd": 1600,
+        "uncharged_micro_usd": 0,
         "first_day": "2026-11-20",
         "days": [{"day": "2026-12-09", "micro_usd": 100}, {"day": "2026-12-10", "micro_usd": 500}],
         "balance": None,
@@ -340,7 +341,7 @@ def test_provider_spend_by_day_and_lifetime(client, tenant, db):
 def test_provider_spend_without_any_usage(client, tenant):
     report, by_id = _spend(client)
     assert report["total_micro_usd"] == 0
-    empty = {"total_micro_usd": 0, "first_day": None, "days": [], "balance": None}
+    empty = {"total_micro_usd": 0, "uncharged_micro_usd": 0, "first_day": None, "days": [], "balance": None}
     assert by_id["deepseek"] == {"id": "deepseek", **empty}
 
 

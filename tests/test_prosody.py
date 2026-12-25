@@ -19,8 +19,7 @@ from tests.test_pipeline import SPEECH, FakeFeedback
 
 
 def _patch(client, tenant, **body):
-    if "prosody_enabled" in body:
-        body = {"changed_by": "u-1", **body}
+    body = {"changed_by": "u-1", **body}
     return client.patch(f"/admin/tenants/{tenant['id']}", json=body, headers=ADMIN)
 
 
@@ -125,6 +124,7 @@ def test_every_real_change_is_kept_with_who_made_it(client, tenant, db):
     _patch(client, tenant, name="Acme 2", changed_by="u-9")  # another field: prosody is untouched
     assert _patch(client, tenant, prosody_enabled=False).json()["name"] == "Acme 2"
     changes = db.scalars(select(TenantSettingChange).order_by(TenantSettingChange.created_at)).all()
+    changes = [c for c in changes if c.setting == "prosody_enabled"]
     assert [(c.tenant_id, c.setting, c.old_value, c.new_value, c.changed_by) for c in changes] == [
         (uuid.UUID(tenant["id"]), "prosody_enabled", "false", "true", "u-7"),
         (uuid.UUID(tenant["id"]), "prosody_enabled", "true", "false", "u-1"),
@@ -149,8 +149,6 @@ def test_a_prosody_change_must_name_who_made_it(client, tenant, db):
         assert client.patch(url, json=body, headers=ADMIN).status_code == 422, body
     new = {"slug": "beta", "name": "Beta"}
     assert client.post("/admin/tenants", json={**new, "prosody_enabled": True}, headers=ADMIN).status_code == 422
-    # Everything that does not touch prosody works as before, without a name.
-    assert client.patch(url, json={"name": "Acme 2"}, headers=ADMIN).json()["prosody_enabled"] is False
     assert client.post("/admin/tenants", json={**new, "prosody_enabled": False}, headers=ADMIN).status_code == 201
     assert db.scalars(select(TenantSettingChange)).all() == []
 

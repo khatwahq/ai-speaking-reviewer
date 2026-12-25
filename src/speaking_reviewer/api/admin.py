@@ -30,13 +30,20 @@ def _tenant(db: Session, tenant_id: uuid.UUID, *, lock: bool = False) -> Tenant:
     return tenant
 
 
-def _set_prosody(db: Session, tenant: Tenant, enabled: bool, changed_by: str | None) -> None:
-    """Change the paid add-on and keep who did it; writing the same value again records nothing."""
-    if tenant.prosody_enabled == enabled:
+def change_setting(db: Session, tenant: Tenant, setting: str, value, changed_by: str) -> None:
+    """Set one tenant column and keep old value, new value and who did it. The same value again records nothing.
+
+    The caller holds the tenant's row lock and commits, so the setting and its history are saved together."""
+    old = getattr(tenant, setting)
+    if old == value:
         return
-    change = {"old_value": str(tenant.prosody_enabled).lower(), "new_value": str(enabled).lower()}
-    tenant.prosody_enabled = enabled
-    db.add(TenantSettingChange(tenant_id=tenant.id, setting="prosody_enabled", changed_by=changed_by, **change))
+    setattr(tenant, setting, value)
+    change = {"old_value": _as_text(old), "new_value": _as_text(value)}
+    db.add(TenantSettingChange(tenant_id=tenant.id, setting=setting, changed_by=changed_by, **change))
+
+
+def _as_text(value) -> str:
+    return str(value).lower() if isinstance(value, bool) else str(value)
 
 
 @router.post("/tenants", response_model=schemas.TenantOut, status_code=201)
@@ -56,7 +63,8 @@ def create_tenant(body: schemas.TenantCreate, db: Session = Depends(get_session)
     db.add(tenant)
     try:
         db.flush()
-        _set_prosody(db, tenant, body.prosody_enabled, body.changed_by)
+        if body.prosody_enabled:
+            change_setting(db, tenant, "prosody_enabled", True, body.changed_by)
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -77,18 +85,12 @@ def get_tenant(tenant_id: uuid.UUID, db: Session = Depends(get_session)):
 @router.patch("/tenants/{tenant_id}", response_model=schemas.TenantOut)
 def update_tenant(tenant_id: uuid.UUID, body: schemas.TenantUpdate, db: Session = Depends(get_session)):
     tenant = _tenant(db, tenant_id, lock=True)
-    data = body.model_dump(exclude_unset=True, exclude={"changed_by", "prosody_enabled"})
-    if body.prosody_enabled is not None:
-        _set_prosody(db, tenant, body.prosody_enabled, body.changed_by)
-    if "pool_minutes" in data and data["pool_minutes"] is not None:
-        tenant.pool_ms = data.pop("pool_minutes") * MS_PER_MIN
-    if "default_student_minutes" in data and data["default_student_minutes"] is not None:
-        tenant.default_student_ms = data.pop("default_student_minutes") * MS_PER_MIN
-    data.pop("pool_minutes", None)
-    data.pop("default_student_minutes", None)
-    for field, value in data.items():
-        if value is not None:
-            setattr(tenant, field, value)
+    sent = body.model_dump(exclude_none=True, exclude={"changed_by"})
+    for minutes, column in (("pool_minutes", "pool_ms"), ("default_student_minutes", "default_student_ms")):
+        if minutes in sent:
+            sent[column] = sent.pop(minutes) * MS_PER_MIN
+    for setting, value in sent.items():
+        change_setting(db, tenant, setting, value, body.changed_by)
     db.commit()
     return tenant
 

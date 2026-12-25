@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from speaking_reviewer import ledger
 from speaking_reviewer.api import schemas
-from speaking_reviewer.api.admin import MS_PER_MIN, _standing_out
+from speaking_reviewer.api.admin import MS_PER_MIN, _standing_out, change_setting
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.api.tenant import StudentRef
 from speaking_reviewer.db import get_session
@@ -40,7 +40,9 @@ def get_default_student_limit(tenant: Tenant = Depends(current_tenant)):
 def set_default_student_limit(
     body: schemas.StudentLimitIn, tenant: Tenant = Depends(current_tenant), db: Session = Depends(get_session)
 ):
-    tenant.default_student_ms = body.minutes * MS_PER_MIN
+    db.refresh(tenant, with_for_update=True)
+    # The LMS says no name here: the history shows that the client changed it, not Khatwa.
+    change_setting(db, tenant, "default_student_ms", body.minutes * MS_PER_MIN, "tenant-api")
     db.commit()
     return _default_out(tenant)
 

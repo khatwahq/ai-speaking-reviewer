@@ -95,7 +95,7 @@ def test_preflight_blocks_new_attempts_when_student_out_of_time(client, tenant, 
 
 
 def test_preflight_blocks_when_tenant_pool_is_used(client, tenant, db):
-    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 5}, headers=ADMIN)
+    client.patch(f"/admin/tenants/{tenant['id']}", json={"changed_by": "u-1", "pool_minutes": 5}, headers=ADMIN)
     ledger.charge(db, uuid.UUID(tenant["id"]), "stu-1", "used", 5 * MIN)
     assert submit(client, tenant, student="stu-2").json()["detail"] == "tenant_quota_exceeded"
 
@@ -314,7 +314,7 @@ def test_queued_attempts_reserve_student_time(client, tenant, db):
 
 
 def test_processing_attempts_reserve_the_tenant_pool(client, tenant, db):
-    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 1}, headers=ADMIN)
+    client.patch(f"/admin/tenants/{tenant['id']}", json={"changed_by": "u-1", "pool_minutes": 1}, headers=ADMIN)
     for i in range(2):
         assert submit(client, tenant, attempt=f"a{i}", student=f"s{i}").status_code == 202
         assert jobs.claim_next(db) is not None

@@ -41,7 +41,11 @@ def test_check_blocks_new_attempts_at_student_limit(db, tenant):
 
 
 def test_check_blocks_new_attempts_at_tenant_pool(db, client, tenant):
-    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 30}, headers={"X-Admin-Key": "test-admin-key"})
+    client.patch(
+        f"/admin/tenants/{tenant['id']}",
+        json={"changed_by": "u-1", "pool_minutes": 30},
+        headers={"X-Admin-Key": "test-admin-key"},
+    )
     ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN, today=TODAY)
     with pytest.raises(ledger.TenantQuotaExceeded):
         ledger.check(db, db.get(Tenant, tid(tenant)), "s2", 11 * MIN, today=TODAY)
@@ -56,7 +60,11 @@ def test_assessed_attempt_is_charged_past_the_limit_and_flagged(db, tenant):
 
 
 def test_tenant_pool_overrun_is_flagged(db, client, tenant):
-    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 30}, headers={"X-Admin-Key": "test-admin-key"})
+    client.patch(
+        f"/admin/tenants/{tenant['id']}",
+        json={"changed_by": "u-1", "pool_minutes": 30},
+        headers={"X-Admin-Key": "test-admin-key"},
+    )
     ledger.charge(db, tid(tenant), "s1", "a", 20 * MIN, today=TODAY)
     e, _ = ledger.charge(db, tid(tenant), "s2", "b", 15 * MIN, today=TODAY)
     assert e.over_limit

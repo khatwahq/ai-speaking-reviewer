@@ -29,7 +29,11 @@ def test_tenant_defaults_and_validation(client):
 
 
 def test_update_tenant_and_suspend(client, tenant):
-    r = client.patch(f"/admin/tenants/{tenant['id']}", json={"cycle_day": 15, "status": "suspended"}, headers=ADMIN)
+    r = client.patch(
+        f"/admin/tenants/{tenant['id']}",
+        json={"changed_by": "u-1", "cycle_day": 15, "status": "suspended"},
+        headers=ADMIN,
+    )
     assert r.json()["cycle_day"] == 15 and r.json()["status"] == "suspended"
     assert client.get("/v1/quota", headers=tenant["headers"]).status_code == 403
 

@@ -17,14 +17,6 @@ IdempotencyKey = Annotated[str | None, Header(alias="Idempotency-Key", min_lengt
 ChangedBy = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 
 
-def _prosody_change_is_named(body):
-    """Prosody costs money, so nobody switches it anonymously. Creating a tenant with it off changes nothing."""
-    sent = body.prosody_enabled if isinstance(body, TenantCreate) else body.prosody_enabled is not None
-    if sent and body.changed_by is None:
-        raise ValueError("changed_by is required with prosody_enabled")
-    return body
-
-
 class TenantCreate(BaseModel):
     slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     name: str = Field(min_length=1, max_length=200)
@@ -32,9 +24,13 @@ class TenantCreate(BaseModel):
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     prosody_enabled: StrictBool = False
-    changed_by: ChangedBy | None = None  # required with prosody_enabled
+    changed_by: ChangedBy | None = None  # required to create it with prosody on (a paid add-on)
 
-    _named = model_validator(mode="after")(_prosody_change_is_named)
+    @model_validator(mode="after")
+    def _named(self) -> Self:
+        if self.prosody_enabled and self.changed_by is None:
+            raise ValueError("changed_by is required with prosody_enabled")
+        return self
 
 
 class TenantUpdate(BaseModel):
@@ -44,9 +40,13 @@ class TenantUpdate(BaseModel):
     pool_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     default_student_minutes: int | None = Field(default=None, gt=0, le=MAX_MINUTES)
     prosody_enabled: StrictBool | None = None
-    changed_by: ChangedBy | None = None  # required with prosody_enabled
+    changed_by: ChangedBy | None = None  # required with any change: every one is kept with who made it
 
-    _named = model_validator(mode="after")(_prosody_change_is_named)
+    @model_validator(mode="after")
+    def _named(self) -> Self:
+        if self.changed_by is None and self.model_dump(exclude_none=True):
+            raise ValueError("changed_by is required to change a tenant")
+        return self
 
 
 class TenantOut(BaseModel):

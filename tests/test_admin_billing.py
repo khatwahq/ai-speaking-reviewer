@@ -2,12 +2,14 @@
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
 
 from speaking_reviewer import ledger
 from speaking_reviewer.main import app
+from speaking_reviewer.models import UsageEntry
 from tests.conftest import ADMIN
 
 MIN = 60_000
@@ -153,7 +155,7 @@ def test_usage_report(client, tenant, db):
     for key in ("a", "b"):
         ledger.charge(db, uuid.UUID(tenant["id"]), "s1", key, 7000, ledger.Measurements("stub", 0, 0, 0, 40, 500))
     # A later plan change must not rewrite the pool the usage was charged under.
-    client.patch(f"/admin/tenants/{tenant['id']}", json={"pool_minutes": 999}, headers=ADMIN)
+    client.patch(f"/admin/tenants/{tenant['id']}", json={"changed_by": "u-1", "pool_minutes": 999}, headers=ADMIN)
 
     start = _cycle(client, tenant)
     period = {"from": start, "to": start}
@@ -208,10 +210,13 @@ def _charge(db, tenant, key, speech, feedback, provider, at=None):
         speech_cost_micro_usd=speech,
         feedback_cost_micro_usd=feedback,
     )
-    entry, _ = ledger.charge(db, uuid.UUID(tenant["id"]), "s1", key, 7000, m)
-    if at is not None:
-        entry.created_at = at
-        db.commit()
+    if at is None:
+        ledger.charge(db, uuid.UUID(tenant["id"]), "s1", key, 7000, m)
+        return
+    # The ledger cannot be edited afterwards, so a row from another day is written with its date.
+    owner = {"tenant_id": uuid.UUID(tenant["id"]), "student_ref": "s1", "idempotency_key": key}
+    db.add(UsageEntry(**owner, cycle_start=at.date(), billed_ms=7000, created_at=at, **asdict(m)))
+    db.commit()
 
 
 def test_cost_report_splits_by_provider_and_adds_up(client, tenant, db):

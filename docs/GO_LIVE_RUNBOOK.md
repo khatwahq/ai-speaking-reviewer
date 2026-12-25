@@ -121,7 +121,7 @@ The script never deletes old backups. The copy is on the same server, so it does
   to a person. Without that last one nobody learns that a provider key was refused.
 
 ## 10. Hand over (ops, then the owner)
-1. Suspend the test tenant: `api -X PATCH $AI/admin/tenants/TENANT_ID -d '{"status":"suspended"}'`. Do not try to delete it.
+1. Suspend the test tenant: `api -X PATCH $AI/admin/tenants/TENANT_ID -d '{"status":"suspended","changed_by":"YOUR NAME"}'`. Do not try to delete it.
 2. Create the client's tenant from the panel: cycle day = activation day, 20,000 minutes, 20 minutes per student. Its key goes
    into the LMS server's settings, never by e-mail.
 3. One attempt through the LMS by a test student, seen by staff.

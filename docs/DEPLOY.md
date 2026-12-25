@@ -84,7 +84,7 @@ paid answers that were not used are counted at the provider and charged to nobod
 **Before a new provider or model goes live**, run `make voice-check PROVIDER=...` with its key in the environment and read
 the texts it writes: see [KHATWA_VOICE.md](KHATWA_VOICE.md).
 
-**Alert to watch:** `docker compose logs worker | grep OPS_ALERT`. `CRITICAL OPS_ALERT anthropic feedback request
+**Alert to watch:** `docker compose logs worker | grep OPS_ALERT`. `azure_speech has answered 429 for ... minutes` comes every 30 minutes while Azure takes no more calls: recordings wait and none fails, so check the resource's quota. `CRITICAL OPS_ALERT anthropic feedback request
 rejected: HTTP 4xx ...: <Anthropic's message>` means Anthropic refuses every request (bad key, wrong model name, an
 unsupported parameter, no credit). Students still get the next provider or the template, but fix it: it repeats on every
 attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and counts as an answer that breaks our rules.

@@ -10,7 +10,7 @@ from speaking_reviewer import jobs, ledger, uncharged
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
 from speaking_reviewer.feedback.voice import VERSION
-from speaking_reviewer.health import Observer, ignore
+from speaking_reviewer.health import NO_PAUSE, Observer, Pause, ignore
 from speaking_reviewer.locales import language_name
 from speaking_reviewer.models import Assessment
 from speaking_reviewer.providers import (
@@ -65,7 +65,9 @@ class AssessmentPipeline:
         feedback_client: FeedbackClient | None = None,
         observe: Observer = ignore,  # told the outcome of every provider call (the worker records it)
         lost: uncharged.Recorder = uncharged.ignore,  # told what a call cost that no client is charged for
+        pause: Pause = NO_PAUSE,  # shared by all workers while the provider answers 429
     ):
+        self.pause = pause
         self.lost = lost
         self.observe = observe
         self.provider = provider
@@ -74,11 +76,15 @@ class AssessmentPipeline:
 
     def _assess(self, audio: bytes, job: Assessment) -> AssessmentResult:
         name = "azure_speech" if self.provider.name == "azure" else self.provider.name
+        if wait := self.pause.seconds(name):
+            raise ProviderWaitError(f"{name} answered 429: waiting", delay_seconds=wait)
         try:
             result = self.provider.assess(audio, "wav", job.reference_text, job.language, prosody=job.prosody)
         except ProviderError as exc:
             if exc.code is not None:  # None: the recording was unusable, which says nothing about the provider
                 self.observe(name, exc.code)
+            if isinstance(exc, ProviderWaitError) and exc.code == "rate_limited":
+                self.pause.start(name, exc.delay_seconds)
             if exc.cost_micro_usd:
                 self.lost(name, "failed_call", exc.cost_micro_usd)
             raise

@@ -40,7 +40,9 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     get_settings().require_secrets()
     # Built once, so a missing provider setting stops the worker here instead of failing every queued attempt.
-    pipeline = AssessmentPipeline(get_provider(), get_storage(), observe=health.record, lost=uncharged.record)
+    pipeline = AssessmentPipeline(
+        get_provider(), get_storage(), observe=health.record, lost=uncharged.record, pause=health.SHARED_PAUSE
+    )
     stop = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda *_: stop.set())

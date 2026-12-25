@@ -232,6 +232,10 @@ class ProviderHealth(Base):
     last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error_code: Mapped[str | None] = mapped_column(String(32))
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set while the provider answers 429, for all workers together; cleared by the next call that works.
+    throttled_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    throttle_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class UnchargedSpend(Base):

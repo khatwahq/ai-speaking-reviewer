@@ -12,6 +12,8 @@ Rules for the whole run:
 - [ ] Azure Speech resource, tier **S0**, region **South Africa North**, with a monthly budget alert.
 - [ ] Anthropic API key (DeepSeek key optional).
 - [ ] VPS: Ubuntu 24.04, 2 vCPU, 4 GB RAM, 100 GB disk. DNS `A` record for the AI domain to its IPv4, no `AAAA`, "DNS only".
+- [ ] The Control Plane on its server already sends `changed_by` with every tenant edit. **Always deploy the panel first, then this
+      service**; the other way round, the panel's edits of minutes, cycle day and status get a 422.
 - [ ] Decision: the first release tag, and whether the image package stays private (recommended).
 
 ## 1. Publish the image (after the owner's decision)

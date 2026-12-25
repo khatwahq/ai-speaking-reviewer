@@ -353,3 +353,50 @@ def test_provider_spend_refuses_bad_input_and_needs_the_admin_key(client, tenant
         assert client.get(url, params={**good, **change}, headers=ADMIN).status_code == 422, change
     assert client.get(url, headers=ADMIN).status_code == 422
     assert client.get(url, params=good, headers=tenant["headers"]).status_code in (401, 403)
+
+
+def _activity(client, start="2026-12-01", end="2026-12-31", **params):
+    query = {"from": start, "to": end, **params}
+    r = client.get("/admin/reports/activity", params=query, headers=ADMIN)
+    assert r.status_code == 200, r.text
+    assert "secret-student" not in r.text  # counts only
+    return {t["slug"]: t for t in r.json()["tenants"]}
+
+
+def test_activity_counts_distinct_students_per_day_30_days_and_lifetime(client, tenant, db):
+    body = {"slug": "beta", "name": "Beta", "pool_minutes": 100, "default_student_minutes": 20}
+    other = client.post("/admin/tenants", json=body, headers=ADMIN).json()
+    client.post("/admin/tenants", json={**body, "slug": "quiet"}, headers=ADMIN)
+    rows = [
+        (tenant, "secret-student-1", datetime(2026, 10, 1, 12, tzinfo=UTC)),  # lifetime only
+        (tenant, "secret-student-2", datetime(2026, 12, 1, 21, 59, 59, tzinfo=UTC)),  # the 1st: outside the 30 days
+        (tenant, "secret-student-3", datetime(2026, 12, 1, 22, 0, tzinfo=UTC)),  # already the 2nd in Cairo: inside
+        (tenant, "secret-student-3", datetime(2026, 12, 10, 12, tzinfo=UTC)),
+        (tenant, "secret-student-3", datetime(2026, 12, 10, 13, tzinfo=UTC)),
+        (tenant, "secret-student-4", datetime(2026, 12, 10, 14, tzinfo=UTC)),
+        (other, "secret-student-3", datetime(2026, 12, 10, 14, tzinfo=UTC)),  # the same ref at another client
+    ]
+    for i, (who, student, at) in enumerate(rows):
+        owner = {"tenant_id": uuid.UUID(who["id"]), "student_ref": student, "idempotency_key": f"a{i}"}
+        db.add(UsageEntry(**owner, cycle_start=at.date(), billed_ms=7000, created_at=at))
+    db.commit()
+    found = _activity(client)
+    acme = found["acme"]
+    assert acme["total"] == {"students": 4, "attempts": 6, "billed_ms": 42000}
+    assert acme["last_30d"] == {"students": 2, "attempts": 4, "billed_ms": 28000}  # not 1 + 2 from the days
+    assert acme["days"] == [
+        {"day": "2026-12-01", "students": 1, "attempts": 1, "billed_ms": 7000},
+        {"day": "2026-12-02", "students": 1, "attempts": 1, "billed_ms": 7000},
+        {"day": "2026-12-10", "students": 2, "attempts": 3, "billed_ms": 21000},
+    ]
+    assert found["beta"]["total"]["students"] == 1
+    assert found["quiet"]["total"] == {"students": 0, "attempts": 0, "billed_ms": 0} and found["quiet"]["days"] == []
+    assert [d["day"] for d in _activity(client, "2026-12-02", "2026-12-02")["acme"]["days"]] == ["2026-12-02"]
+
+
+def test_activity_refuses_bad_input_and_needs_the_admin_key(client, tenant):
+    url, good = "/admin/reports/activity", {"from": "2026-12-01", "to": "2027-01-31"}
+    assert client.get(url, params=good, headers=ADMIN).status_code == 200
+    for change in ({"to": "2027-02-01"}, {"to": "2026-11-30"}, {"tz": "Mars/Base"}):
+        assert client.get(url, params={**good, **change}, headers=ADMIN).status_code == 422, change
+    assert client.get(url, params=good, headers=tenant["headers"]).status_code in (401, 403)

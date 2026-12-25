@@ -14,7 +14,7 @@ from sqlalchemy import Date, cast, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import ledger
+from speaking_reviewer import balances, ledger
 from speaking_reviewer.api.admin import MS_PER_MIN, _tenant
 from speaking_reviewer.api.deps import current_tenant, require_admin
 from speaking_reviewer.api.schemas import MAX_MINUTES, PACK_ID_PATTERN
@@ -363,6 +363,10 @@ class ProviderSpendReport(BaseModel):
     providers: list[ProviderSpend]
 
 
+def _balance(row) -> ProviderBalance | None:
+    return row and ProviderBalance(amount=row.total, currency=row.currency, read_at=row.read_at)
+
+
 @admin_router.get("/reports/provider-spend", response_model=ProviderSpendReport)
 def provider_spend(
     from_date: Annotated[date, Query(alias="from", **DAY_RANGE)],
@@ -398,12 +402,14 @@ def provider_spend(
         for name, amount in ((speech, int(r["speech"])), (r["feedback_provider"], int(r["feedback"]))):
             if amount and name in spent:
                 spent[name][r["day"]] = spent[name].get(r["day"], 0) + amount
+    read = balances.latest(db)
     providers = [
         ProviderSpend(
             id=name,
             total_micro_usd=sum(days.values()),
             first_day=min(days, default=None),
             days=[DaySpend(day=d, micro_usd=v) for d, v in days.items() if from_date <= d <= to_date],
+            balance=_balance(read.get(name)),
         )
         for name, days in spent.items()
     ]

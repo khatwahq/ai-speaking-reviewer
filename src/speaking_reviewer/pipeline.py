@@ -9,6 +9,7 @@ from datetime import timedelta
 from speaking_reviewer import jobs, ledger, uncharged
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
+from speaking_reviewer.feedback.voice import VERSION
 from speaking_reviewer.health import NO_PAUSE, Observer, Pause, ignore
 from speaking_reviewer.locales import language_name
 from speaking_reviewer.models import Assessment
@@ -127,6 +128,7 @@ class AssessmentPipeline:
                     for n, (e, i) in enumerate(errors)
                 ],
                 "evaluation": feedback.text,
+                "voice": {"version": VERSION, "source": feedback.source},  # kept with the result, not in the API
                 "transcript": result.transcript,
                 "billed_ms": result.audio_ms,
             },

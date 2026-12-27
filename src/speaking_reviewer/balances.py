@@ -86,7 +86,12 @@ def read_anthropic_costs(s: Settings, now: datetime, sdk: anthropic.Anthropic | 
     """The whole organization's cost (after discounts, before credits) for last month and this one, in UTC.
 
     Last month too, because its values can still change for about a week."""
-    sdk = sdk or anthropic.Anthropic(api_key=s.anthropic_admin_key, timeout=30.0, max_retries=1)
+    sdk = sdk or anthropic.Anthropic(
+        api_key=s.anthropic_admin_key,
+        timeout=30.0,
+        max_retries=1,
+        http_client=anthropic.DefaultHttpxClient(follow_redirects=False),  # another host's numbers are not ours
+    )
     this = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     last = (this - DAY).replace(day=1)
     out = []
@@ -137,6 +142,15 @@ def _read(db: Session, name: str, every: timedelta, fetch: Callable[[datetime], 
     db.add_all(rows)
     db.commit()
     return True
+
+
+def read_soon(db: Session, provider: str) -> None:
+    """After a connection test that worked: read this provider at the next check, not when the last wait ends."""
+    names = {"deepseek": "deepseek balance", "anthropic": "anthropic costs"}
+    if provider in names:
+        now = datetime.now(UTC)
+        db.execute(update(ProviderReading).where(ProviderReading.name == names[provider]).values(next_try_at=now))
+        db.commit()
 
 
 def snapshot(db: Session, s: Settings, transport: httpx.BaseTransport | None = None) -> bool:

@@ -83,9 +83,9 @@ class DeepSeekFeedbackClient:
         try:
             usage = body.get("usage") or {}
             return (
-                int(usage.get("prompt_cache_hit_tokens") or 0),
-                int(usage.get("prompt_cache_miss_tokens") or 0),
-                int(usage.get("completion_tokens") or 0),
+                max(int(usage.get("prompt_cache_hit_tokens") or 0), 0),
+                max(int(usage.get("prompt_cache_miss_tokens") or 0), 0),
+                max(int(usage.get("completion_tokens") or 0), 0),
             )
         except (AttributeError, TypeError, ValueError) as exc:
             raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", "bad_reply") from None

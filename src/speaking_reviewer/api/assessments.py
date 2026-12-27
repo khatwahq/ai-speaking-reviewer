@@ -123,6 +123,8 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     existing = db.scalar(same_attempt)
     if existing is not None:  # the LMS retried the same attempt: same job, nothing stored or charged again
         return _same_attempt(existing, explicit)
+    if not any(c.isalnum() for c in reference_text):
+        raise HTTPException(422, "reference_text has no words")
     try:
         parsed = json.loads(criteria)
     except ValueError:

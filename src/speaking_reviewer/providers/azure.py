@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import logging
+import math
 import wave
 
 import httpx
@@ -17,6 +18,7 @@ from speaking_reviewer.providers.base import (
     ProviderError,
     ProviderPermanentError,
     ProviderTransientError,
+    ProviderWaitError,
     WordResult,
 )
 
@@ -27,11 +29,33 @@ log = logging.getLogger(__name__)
 # tenants that have it turned on (prosody_enabled, off by default).
 MICRO_USD_PER_HOUR = 1_000_000
 PROSODY_EXTRA_MICRO_USD_PER_HOUR = 300_000
+MAX_WAIT_SECONDS = 900  # however long a 429 asks us to stay away
 
 
 def estimate_cost_micro_usd(audio_ms: int, prosody: bool = False) -> int:
     rate = MICRO_USD_PER_HOUR + (PROSODY_EXTRA_MICRO_USD_PER_HOUR if prosody else 0)
     return round(audio_ms * rate / 3_600_000)
+
+
+def _number(value) -> float:
+    """A finite number, or an error: a missing or odd score must never reach the student as a real one."""
+    number = float(value)
+    if isinstance(value, bool) or not math.isfinite(number):
+        raise ValueError("score")
+    return number
+
+
+def _detail(value) -> float:
+    """The score of one word or sound: an odd one counts as 0 and does not cost the student the whole result."""
+    try:
+        return _number(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _score(name: str, *places: dict):
+    """The first place that has it: Microsoft's samples disagree on where each score sits, also within one answer."""
+    return next((p[name] for p in places if p.get(name) is not None), None)
 
 
 class AzurePronunciationProvider:
@@ -70,7 +94,11 @@ class AzurePronunciationProvider:
         except AudioError as exc:
             raise ProviderPermanentError(f"invalid audio: {exc}") from None
         try:
-            return self._parse(self._post(clip, reference_text, language, prosody), clip_ms, prosody)
+            data = self._post(clip, reference_text, language, prosody)
+            try:
+                return self._parse(data, clip_ms, prosody)
+            except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError):
+                raise ProviderTransientError("azure returned an unexpected reply", "bad_reply") from None
         except ProviderError as exc:
             if exc.code in (None, "bad_reply"):  # Azure answered (HTTP 200): it bills the audio sent, used or not
                 exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody)
@@ -115,7 +143,11 @@ class AzurePronunciationProvider:
             raise ProviderTransientError(f"azure transport error: {type(exc).__name__}", "network") from None
 
         status = resp.status_code
-        if status == 429 or status >= 500:
+        if status == 429:  # too many at once (an exam day): the recording waits its turn, whatever the tier
+            asked = resp.headers.get("Retry-After", "")
+            seconds = int(asked) if asked.isascii() and asked.isdigit() and len(asked) < 9 else 0
+            raise ProviderWaitError("azure returned HTTP 429", "rate_limited", min(max(seconds, 60), MAX_WAIT_SECONDS))
+        if status >= 500:
             raise ProviderTransientError(f"azure returned HTTP {status}", http_code(status))
         if status in (401, 403):
             # A bad or rotated key is our fault, not the attempt's: keep it retryable and tell operations.
@@ -141,35 +173,40 @@ class AzurePronunciationProvider:
         if not nbest:
             raise ProviderPermanentError("azure response has no NBest")
         best = nbest[0]
-        pa = best.get("PronunciationAssessment") or best  # scores sit at NBest level in some API versions
-        # Microsoft's samples disagree on where it sits; the add-on is paid for even if Azure gave no score.
-        prosody_score = pa.get("ProsodyScore", best.get("ProsodyScore")) if prosody else None
+        places = (best.get("PronunciationAssessment") or {}, best)
+        overall = _score("PronScore", *places)
+        prosody_score = _score("ProsodyScore", *places) if prosody else None  # paid for even if Azure gave none
         words = []
-        for w in best.get("Words", []):
-            wpa = w.get("PronunciationAssessment") or w  # flat in the REST API, nested in the SDK's JSON
+        for w in best.get("Words") or []:
+            nested = w.get("PronunciationAssessment") or {}  # flat in the REST API, nested in the SDK's JSON
             phonemes = tuple(
                 PhonemeResult(
-                    p.get("Phoneme", ""), float((p.get("PronunciationAssessment") or p).get("AccuracyScore", 0))
+                    str(p.get("Phoneme") or ""),
+                    _detail(_score("AccuracyScore", p.get("PronunciationAssessment") or {}, p)),
                 )
-                for p in w.get("Phonemes", [])
+                for p in w.get("Phonemes") or []
             )
             words.append(
                 WordResult(
-                    word=w.get("Word", ""),
-                    accuracy=float(wpa.get("AccuracyScore", 0)),
-                    error_type=wpa.get("ErrorType", "None"),
+                    word=str(w.get("Word") or ""),
+                    accuracy=_detail(_score("AccuracyScore", nested, w)),  # an omitted word may have none
+                    error_type=str(_score("ErrorType", nested, w) or "None"),
                     phonemes=phonemes,
                 )
             )
+        completeness = _score("CompletenessScore", *places)
+        if completeness is None:  # Microsoft may leave it out; it is the share of the text's words that were read
+            read = [w.error_type.lower() != "omission" for w in words if w.error_type.lower() != "insertion"]
+            completeness = 100 * sum(read) / len(read)  # no words either: a bad answer
         return AssessmentResult(
-            accuracy=float(pa.get("AccuracyScore", 0)),
-            fluency=float(pa.get("FluencyScore", 0)),
-            completeness=float(pa.get("CompletenessScore", 0)),
-            overall=None if pa.get("PronScore") is None else float(pa["PronScore"]),
-            transcript=best.get("Display") or data.get("DisplayText", ""),
+            accuracy=_number(_score("AccuracyScore", *places)),
+            fluency=_number(_score("FluencyScore", *places)),
+            completeness=_number(completeness),
+            overall=None if overall is None else _number(overall),
+            transcript=str(best.get("Display") or data.get("DisplayText") or ""),
             words=tuple(words),
             audio_ms=audio_ms,
             provider=self.name,
             raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody),
-            prosody=None if prosody_score is None else float(prosody_score),
+            prosody=None if prosody_score is None else _number(prosody_score),
         )

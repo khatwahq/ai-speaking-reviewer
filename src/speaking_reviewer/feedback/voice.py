@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from .models import FeedbackInput, WordError
 
-VERSION = "khatwa-1"  # stored with every result; tests/feedback/test_voice.py fails when the voice changes without it
+VERSION = "khatwa-2"  # stored with every result; tests/feedback/test_voice.py fails when the voice changes without it
 
 SUMMARY_MAX, STRENGTH_MAX, FIX_MAX, NOTE_MAX = 140, 90, 120, 90  # characters
 MAX_STRENGTHS = MAX_FIXES = 2
@@ -47,7 +47,13 @@ BANNED = (
 )  # fmt: skip
 
 _MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")
-_BANNED = re.compile(r"(?<!\w)(?:[وف]?(?:[بل]|ال|بال|لل)?)(?:" + "|".join(BANNED) + r")[ةا]?(?!\w)")
+_SAME = str.maketrans("أإآةى", "اااهي")  # people write هتجيب الدرجه and الدرجة: the lists below match both
+_BEFORE, _AFTER = r"(?<!\w)[وف]?(?:[بل]|ال|بال|لل)?", r"(?:[ها]|ي|ين|وا)?(?!\w)"
+_BANNED = re.compile(
+    f"{_BEFORE}(?:{'|'.join(BANNED).translate(_SAME)}){_AFTER}"
+    # Marks in any words ("هتاخد أعلى درجة") and success as a promise. "قريت بنجاح" and "نجحت تنطقها" are facts: fine.
+    rf"|{_BEFORE}درج(?:ه|ات|ت)\w*|(?<!\w)[وف]?ه?تنجح\w*|(?<!\w)[وف]?النجاح(?!\w)|{_BEFORE}امتحان\w*"
+)
 _SCORE = re.compile(r"\d\s*(?:%|/\s*\d)|\d+\s*(?:من|على)\s*\d+|(?<!\w)درجت(?:ك|ه)(?!\w)")
 _FUTURE = re.compile(r"(?<!\w)(?:و|ف)?(?:هت|توصل|تبقى|عشان ت)")
 _PRAISE = re.compile(
@@ -132,7 +138,7 @@ def problems(sentence: str, data: FeedbackInput, *, judges: bool = False) -> set
     plain = _MARKS.sub("", sentence)
     known = {_norm(e.word) for _, e in sent_errors(data)}
     found = set()
-    if _BANNED.search(plain):
+    if _BANNED.search(_QUOTED.sub(" ", plain).translate(_SAME)):  # a quoted word is checked below: "other word"
         found.add("banned")
     if _SCORE.search(plain):
         found.add("score")

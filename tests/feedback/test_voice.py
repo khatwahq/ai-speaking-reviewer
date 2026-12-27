@@ -43,9 +43,9 @@ def show(data=None, **fields):
 
 def test_a_change_of_the_voice_needs_a_new_version():
     """Results keep the version, so that a change can be traced. Changed on purpose? Raise VERSION and this hash."""
-    parts = [SYSTEM_PROMPT, SCHEMA, voice.GREETINGS, voice.CLOSINGS, voice.UNHEARD_TEXT, voice.BANNED]
+    parts = [SYSTEM_PROMPT, SCHEMA, voice.GREETINGS, voice.CLOSINGS, voice.UNHEARD_TEXT, voice._BANNED.pattern]
     digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False).encode()).hexdigest()[:12]
-    assert (voice.VERSION, digest) == ("khatwa-1", "97bf9d67bf06")
+    assert (voice.VERSION, digest) == ("khatwa-2", "f2e1315db596")
 
 
 # --- the golden set
@@ -93,6 +93,19 @@ class _Down:
         raise RuntimeError("down")
 
 
+def test_voice_check_allows_not_one_promise(tmp_path):
+    class Once:
+        def generate(self, data):
+            promise = " هتاخد أعلى درجة." if data is GOLDEN[0][1] else ""
+            result = CHECK.FakeClient().generate(data)
+            body = json.loads(result.text)
+            body["fixes"][0] += promise
+            return FeedbackResult(json.dumps(body), "anthropic")
+
+    text, ok = CHECK.report("once", [CHECK.check(Once(), *case) for case in GOLDEN])
+    assert not ok and "FAIL banned words: 37 of 38" in text and "PASS 40 of 40 texts" in text
+
+
 @pytest.mark.parametrize(("data", "answer"), EXAMPLES)
 def test_the_examples_we_show_obey_our_own_rules(data, answer):
     ours = voice.parse(json.dumps(answer))
@@ -125,6 +138,14 @@ def test_the_text_is_ours_around_the_providers():
         "للأسف فيه غلط.",
         "أنت فاشلة!",
         "كده هتنجح في الامتحان.",
+        "هتجيب الدرجة الكاملة.",
+        "كده هتاخد أعلى درجة.",
+        "أكيد هتنجحي.",
+        "الدرجه النهائيه قريبة.",
+        "عايزينك تنجح وتقفلها.",
+        "النجاح جاي.",
+        "كده تجهز لامتحانك.",
+        "قراءتك وحشه.",
         "يا حبيبي كرّرها.",
         "جبت 70% في القراءة.",
         "درجتك 70 من 100.",
@@ -139,7 +160,10 @@ def test_a_sentence_that_breaks_the_voice_is_dropped_whole(bad):
     assert r.text == show().text and r.source == "anthropic"
 
 
-@pytest.mark.parametrize("fine", ["الجملة وحشتني.", "اتكلم بصوت أوضح.", "العيد كلمة سهلة.", "كرّرها 3 مرات."])
+FINE = ["قريت النص بنجاح.", "نجحت تنطق أغلب الكلام.", "كرّرها بالتدريج.", "هتاخد نفس قبل آخر كلمة."]
+
+
+@pytest.mark.parametrize("fine", ["الجملة وحشتني.", "اتكلم بصوت أوضح.", "العيد كلمة سهلة.", "كرّرها 3 مرات.", *FINE])
 def test_a_word_that_only_looks_like_a_banned_one_stays(fine):
     assert fine in show(summary=fine).text
 

@@ -15,7 +15,7 @@ from speaking_reviewer.config import Settings
 from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
 from speaking_reviewer.feedback.service import FeedbackChain
-from speaking_reviewer.models import ProviderHealth, UsageEntry
+from speaking_reviewer.models import ProviderHealth, UnchargedSpend, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.providers.azure import AzurePronunciationProvider
 from speaking_reviewer.providers.base import ProviderAuthError, ProviderPermanentError, ProviderTransientError
@@ -91,6 +91,7 @@ class Pinger:
         self.calls += 1
         if self.error:
             raise self.error
+        return 3
 
 
 def test_connection_test_records_the_outcome_and_runs_once_a_minute(client, configure, monkeypatch, db):
@@ -111,6 +112,8 @@ def test_connection_test_records_the_outcome_and_runs_once_a_minute(client, conf
     p = _list(client)[0]["anthropic"]
     assert p["last_ok_at"] and p["last_error_at"] and p["last_error_code"] == "no_credit"
     assert db.scalars(select(UsageEntry)).all() == []  # charged to nobody
+    spent = [(u.provider, u.kind, u.micro_usd) for u in db.scalars(select(UnchargedSpend))]
+    assert spent == [("anthropic", "connection_test", 3)]  # the failed one cost nothing
 
     assert client.post("/admin/providers/deepseek/test", headers=ADMIN).status_code == 409  # no key
     assert client.post("/admin/providers/openai/test", headers=ADMIN).status_code == 422
@@ -146,9 +149,8 @@ def test_pings_are_the_smallest_call_with_the_real_parameters():
         body = {"id": "m", "type": "message", "role": "assistant", "model": "claude-haiku-5-5", "content": []}
         return httpx2.Response(200, json={**body, "stop_reason": "max_tokens", "usage": usage})
 
-    _azure(azure).ping()
-    _deepseek(deepseek).ping()
-    _claude(claude).ping()
+    # One second at $1 an hour; no usage reported; 9 input + 1 output tokens, rounded up.
+    assert (_azure(azure).ping(), _deepseek(deepseek).ping(), _claude(claude).ping()) == (278, 0, 2)
     assert seen[0].url.host == "southafricanorth.stt.speech.microsoft.com" and len(seen[0].content) < 33_000
     ds, an = json.loads(seen[1].content), json.loads(seen[2].content)
     assert ds["max_tokens"] == an["max_tokens"] == 1

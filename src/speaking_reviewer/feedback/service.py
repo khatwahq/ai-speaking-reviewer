@@ -4,6 +4,7 @@ import re
 from dataclasses import replace
 from typing import Protocol
 
+from .. import uncharged
 from ..config import Settings, get_settings
 from ..health import Observer, ignore
 from .anthropic_client import AnthropicFeedbackClient
@@ -32,12 +33,16 @@ def is_mostly_arabic(text: str) -> bool:
 class FeedbackChain:
     """Tries each provider in order. An error or timeout falls through to the next one; the first answer wins.
 
-    Only a call that returned is ever charged, and only that one: a provider that failed produced no usage, so the
-    tenant is never billed for two providers on one attempt. Raises FeedbackError when every provider failed.
+    Only a call that returned is ever charged, and only that one: the tenant is never billed for two providers on one
+    attempt. A failed call that cost us money all the same is told to `lost`. Raises
+    FeedbackError when every provider failed.
     """
 
-    def __init__(self, clients: list[FeedbackClient], observe: Observer = ignore) -> None:
+    def __init__(
+        self, clients: list[FeedbackClient], observe: Observer = ignore, lost: uncharged.Recorder = uncharged.ignore
+    ) -> None:
         self.clients = clients
+        self.lost = lost
         self.observe = observe  # told the outcome of every call
 
     def generate(self, data: FeedbackInput) -> FeedbackResult:
@@ -46,6 +51,8 @@ class FeedbackChain:
                 result = client.generate(data)
             except Exception as exc:
                 self.observe(getattr(client, "name", ""), getattr(exc, "code", None) or "error")
+                if cost := getattr(exc, "cost_micro_usd", 0):
+                    self.lost(getattr(client, "name", ""), "failed_call", cost)
                 # FeedbackError text is written by our clients and never holds a key; others show their class only.
                 why = str(exc) if isinstance(exc, FeedbackError) else type(exc).__name__
                 log.warning("feedback: %s failed (%s), trying the next provider", type(client).__name__, why)
@@ -55,7 +62,9 @@ class FeedbackChain:
         raise FeedbackError("every feedback provider failed")
 
 
-def build_chain(settings: Settings, observe: Observer = ignore) -> FeedbackClient | None:
+def build_chain(
+    settings: Settings, observe: Observer = ignore, lost: uncharged.Recorder = uncharged.ignore
+) -> FeedbackClient | None:
     """The configured providers that have a key, in order. None = nothing to call, use the template."""
     builders = {"anthropic": AnthropicFeedbackClient.from_settings, "deepseek": DeepSeekFeedbackClient.from_settings}
     clients = []
@@ -65,7 +74,7 @@ def build_chain(settings: Settings, observe: Observer = ignore) -> FeedbackClien
         client = builders[name](settings)
         if client is not None:
             clients.append(client)
-    return FeedbackChain(clients, observe) if clients else None
+    return FeedbackChain(clients, observe, lost) if clients else None
 
 
 MAX_EXPLANATION_CHARS = 100  # the prompt asks for 80; a longer one is not a one-liner and is replaced
@@ -136,12 +145,15 @@ def finalize(data: FeedbackInput, result: FeedbackResult) -> FeedbackResult:
 
 
 def generate_feedback(
-    data: FeedbackInput, client: FeedbackClient | None = None, observe: Observer = ignore
+    data: FeedbackInput,
+    client: FeedbackClient | None = None,
+    observe: Observer = ignore,
+    lost: uncharged.Recorder = uncharged.ignore,
 ) -> FeedbackResult:
     """Never raises: any failure or unusable model output falls back to the template."""
     try:
         if client is None:
-            client = build_chain(get_settings(), observe)
+            client = build_chain(get_settings(), observe, lost)
         if client is None:
             return _template(data)
         return finalize(data, client.generate(data))

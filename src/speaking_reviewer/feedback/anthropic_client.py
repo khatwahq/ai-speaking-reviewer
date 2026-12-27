@@ -13,6 +13,9 @@ from .prompt import SYSTEM_PROMPT, build_user_message
 # Arabic costs more tokens than English; evaluation (60 words) + up to 10 one-line explanations. Thinking is off.
 MAX_TOKENS = 900
 _PER_MILLION = 1_000_000
+# A refusal before any output is billed in these categories only; one after some output always is.
+# Source: platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing (25 Dec).
+BILLED_REFUSALS = ("bio", "frontier_llm", "reasoning_extraction")
 log = logging.getLogger(__name__)
 
 
@@ -51,29 +54,38 @@ class AnthropicFeedbackClient:
             settings.anthropic_price_cache_write_micro_usd,
         )
 
-    def ping(self) -> None:
-        """The smallest real call (one output token) with the same key, model and parameters."""
-        self._create("ping", 1)
+    def ping(self) -> int:
+        """The smallest real call (one output token) with the same key, model and parameters. Returns its cost."""
+        return self._usage(self._create("ping", 1))[3]
 
-    def generate(self, data: FeedbackInput) -> FeedbackResult:
-        resp = self._create(build_user_message(data), MAX_TOKENS)
-        if resp.stop_reason == "refusal":
-            raise FeedbackError("refused", "refused")
+    def _usage(self, resp) -> tuple[int, int, int, int]:
+        """(cache read, other input, output) tokens and what they cost."""
         try:
             u = resp.usage
             read = int(getattr(u, "cache_read_input_tokens", 0) or 0)
             write = int(getattr(u, "cache_creation_input_tokens", 0) or 0)
             fresh = int(u.input_tokens or 0)
             out = int(u.output_tokens or 0)
-            text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
         except Exception as exc:
             raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}", "bad_reply") from None
+        p_in, p_out, p_read, p_write = self._prices
+        cost = math.ceil((fresh * p_in + write * p_write + read * p_read + out * p_out) / _PER_MILLION)
+        return read, fresh + write, out, cost
+
+    def generate(self, data: FeedbackInput) -> FeedbackResult:
+        resp = self._create(build_user_message(data), MAX_TOKENS)
+        read, tokens_in, out, cost = self._usage(resp)
+        if resp.stop_reason == "refusal":
+            category = getattr(getattr(resp, "stop_details", None), "category", None)
+            raise FeedbackError("refused", "refused", cost if resp.content or category in BILLED_REFUSALS else 0)
+        try:
+            text = "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+        except Exception as exc:
+            raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}", "bad_reply", cost) from None
         if resp.stop_reason == "max_tokens":
             # Cut off: the JSON is probably unfinished and the service will use the template text.
             log.warning("anthropic feedback reply cut at max_tokens (%s output tokens)", out)
-        p_in, p_out, p_read, p_write = self._prices
-        cost = math.ceil((fresh * p_in + write * p_write + read * p_read + out * p_out) / _PER_MILLION)
-        return FeedbackResult(text, "anthropic", read, fresh + write, out, cost, "anthropic")
+        return FeedbackResult(text, "anthropic", read, tokens_in, out, cost, "anthropic")
 
     def _create(self, user_message: str, max_tokens: int):
         try:

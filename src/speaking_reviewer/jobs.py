@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import ledger
+from speaking_reviewer import ledger, uncharged
 from speaking_reviewer.models import Assessment, AssessmentStatus
 
 log = logging.getLogger(__name__)
@@ -146,9 +146,10 @@ def _finalize(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> No
 def _complete(db: Session, job: Assessment, claimed: int, counted: int, outcome: Outcome, now: datetime) -> None:
     """Store the result and charge the attempt in one transaction: never one without the other."""
     job_id, tenant_id, student_ref, attempt_id = job.id, job.tenant_id, job.student_ref, job.attempt_id
+    charged = False
     try:
         if _write(db, job_id, claimed, status=AssessmentStatus.DONE, result=outcome.result, error="", completed_at=now):
-            ledger.charge(
+            _, charged = ledger.charge(
                 db,
                 tenant_id,
                 student_ref,
@@ -159,12 +160,21 @@ def _complete(db: Session, job: Assessment, claimed: int, counted: int, outcome:
                 commit=False,
             )
         db.commit()
+        if not charged:
+            _record_dropped(outcome.measurements)
     except Exception as exc:  # the ledger or the database failed: nothing was stored or charged (one transaction)
         db.rollback()
         log.exception("assessment %s: could not store the result and charge", job_id)
+        _record_dropped(outcome.measurements)
         # Do not leave the job "processing" until the lease runs out: retry now, within MAX_RUNS. (A retry assesses the
         # recording again, so the provider is paid twice; the customer is not: the charge is idempotent.)
         _retry(db, job_id, claimed, counted, f"{type(exc).__name__} while charging", now)
+
+
+def _record_dropped(m: ledger.Measurements) -> None:
+    """The providers were paid for a result that no client is charged for."""
+    uncharged.record(m.provider, "dropped_result", m.speech_cost_micro_usd or 0)
+    uncharged.record(m.feedback_provider, "dropped_result", m.feedback_cost_micro_usd or 0)
 
 
 def _retry(db: Session, job_id: uuid.UUID, claimed: int, counted: int, error: str, now: datetime) -> None:

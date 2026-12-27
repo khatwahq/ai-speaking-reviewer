@@ -227,6 +227,19 @@ class ProviderHealth(Base):
     last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class UnchargedSpend(Base):
+    """A provider call we paid for and charged to no client (see uncharged.py). Append only, by a database trigger."""
+
+    __tablename__ = "uncharged_spend"
+    __table_args__ = (CheckConstraint("micro_usd > 0", name="ck_uncharged_positive"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    provider: Mapped[str] = mapped_column(String(32))
+    kind: Mapped[str] = mapped_column(String(32))  # connection_test / failed_call / dropped_result
+    micro_usd: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class ProviderBalance(Base):
     """What a provider said our prepaid balance was (see balances.py). Append only, by a database trigger."""
 

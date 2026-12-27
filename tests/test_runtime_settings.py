@@ -131,6 +131,15 @@ def test_the_request_itself_must_be_complete(client, body):
     assert get(client)["version"] == 0
 
 
+def test_text_that_cannot_be_stored_is_a_422(client):
+    headers = ADMIN | {"Content-Type": "application/json"}
+    for by, name in (("a\\u0000b", CHAIN), ("a\\ud800", CHAIN), ("u", "a\\ud800"), ("u", "a\\u0000")):
+        raw = f'{{"version": 0, "changed_by": "{by}", "changes": {{"{name}": []}}}}'
+        assert client.patch("/admin/settings", content=raw, headers=headers).status_code == 422, raw
+    assert client.get("/admin/settings/history?before=2147483648", headers=ADMIN).status_code == 422
+    assert get(client)["version"] == 0
+
+
 def test_a_provider_without_a_key_is_refused(client, monkeypatch):
     monkeypatch.setenv("AISR_DEEPSEEK_API_KEY", "")
     get_settings.cache_clear()

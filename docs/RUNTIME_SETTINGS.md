@@ -1,6 +1,7 @@
 # Running Khatwa AI from the Control Plane
 
-**A proposal, not built yet** (owner's request, 25 Dec). Everything except secrets becomes a setting the panel changes
+**Being built** (owner's request, 25 Dec). Works today: `feedback.chain`, `GET` and `PATCH /admin/settings` and the history.
+Everything else on this page is still a plan. Everything except secrets becomes a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
 a setting. Names assume that PRs #28 to #35 and the OpenAI adapter are merged.
 

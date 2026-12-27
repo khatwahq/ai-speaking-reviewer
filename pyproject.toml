@@ -20,7 +20,11 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "C4", "SIM", "RUF"]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Path"]
 
 [tool.ruff.lint.per-file-ignores]
+# Arabic letters that look like Latin ones are the content here, not a typo.
+"src/speaking_reviewer/feedback/**" = ["RUF001"]
 "tests/**" = ["S101", "S105", "S106"]
+"tests/feedback/**" = ["RUF001"]
+"scripts/voice_check.py" = ["RUF001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

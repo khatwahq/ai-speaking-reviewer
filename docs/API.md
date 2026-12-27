@@ -90,8 +90,8 @@ Before that (here just submitted):
 | Field | Content |
 | --- | --- |
 | `scores` | `{accuracy, fluency, completeness, overall, prosody}`, each 0 to 100. `prosody` (intonation, stress, rhythm) is `null` unless Khatwa turned it on for your account and the locale is `en-US`; when it is scored, `overall` counts it too, so do not compare `overall` before and after the switch |
-| `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (about 80 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
-| `evaluation` | short Arabic text for the student |
+| `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
+| `evaluation` | short Egyptian-Arabic text for the student, at most 480 characters, the same voice whichever AI wrote it ([KHATWA_VOICE.md](KHATWA_VOICE.md)) |
 | `transcript` | what was heard; returned to you only, never sent to the text model |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |
 

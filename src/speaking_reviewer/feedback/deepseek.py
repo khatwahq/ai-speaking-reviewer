@@ -2,7 +2,6 @@
 
 __all__ = ["MAX_TOKENS", "SYSTEM_PROMPT", "DeepSeekFeedbackClient", "FeedbackError", "build_user_message"]
 
-import logging
 import math
 
 import httpx
@@ -10,8 +9,6 @@ import httpx
 from ..health import http_code
 from .models import FeedbackInput, FeedbackResult
 from .prompt import MAX_TOKENS, SYSTEM_PROMPT, build_user_message
-
-log = logging.getLogger(__name__)
 
 
 class FeedbackError(Exception):
@@ -37,6 +34,7 @@ def compute_cost_micro_usd(
 
 class DeepSeekFeedbackClient:
     name = "deepseek"
+    label = "DeepSeek"
 
     def __init__(
         self,
@@ -57,7 +55,7 @@ class DeepSeekFeedbackClient:
         self._transport = transport
 
     def __repr__(self) -> str:
-        return f"DeepSeekFeedbackClient(model={self._model!r})"
+        return f"{type(self).__name__}(model={self._model!r})"
 
     @classmethod
     def from_settings(cls, settings) -> "DeepSeekFeedbackClient | None":
@@ -74,48 +72,48 @@ class DeepSeekFeedbackClient:
 
     def ping(self) -> int:
         """The smallest real call (one output token) with the same key, model and parameters. Returns its cost."""
-        cached, uncached, out = self._usage(self._post("ping", 1))
-        return compute_cost_micro_usd(cached, uncached, out, *self._prices)
+        return self._usage(self._post("ping", 1))[3]
 
-    @staticmethod
-    def _usage(body: dict) -> tuple[int, int, int]:
-        """(cached input, other input, output) tokens."""
+    def _usage(self, body: dict) -> tuple[int, int, int, int]:
+        """(cached input, other input, output) tokens and what they cost."""
         try:
             usage = body.get("usage") or {}
-            return (
+            tokens = (
                 max(int(usage.get("prompt_cache_hit_tokens") or 0), 0),
                 max(int(usage.get("prompt_cache_miss_tokens") or 0), 0),
                 max(int(usage.get("completion_tokens") or 0), 0),
             )
         except (AttributeError, TypeError, ValueError) as exc:
             raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", "bad_reply") from None
+        return *tokens, compute_cost_micro_usd(*tokens, *self._prices)
 
     def generate(self, data: FeedbackInput) -> FeedbackResult:
         body = self._post(build_user_message(data), MAX_TOKENS)
-        cached, uncached, out = self._usage(body)
         try:
-            if body["choices"][0].get("finish_reason") == "length":
-                log.warning("deepseek feedback reply cut at max_tokens (%s output tokens)", out)
             text = str(body["choices"][0]["message"]["content"] or "").strip()
         except (AttributeError, KeyError, IndexError, TypeError):
-            text = ""  # still billed: the service rejects it and keeps the usage
-        cost = compute_cost_micro_usd(cached, uncached, out, *self._prices)
-        return FeedbackResult(text, "deepseek", cached, uncached, out, cost, "deepseek")
+            text = ""  # still billed: the service refuses it and counts the cost
+        return self._result(body, text)
 
-    def _post(self, user_message: str, max_tokens: int) -> dict:
-        payload = {
+    def _result(self, body: dict, text: str) -> FeedbackResult:
+        cached, uncached, out, cost = self._usage(body)
+        return FeedbackResult(text, self.name, cached, uncached, out, cost, self.name)
+
+    def _payload(self, messages: list[dict], max_tokens: int) -> dict:
+        return {
             "model": self._model,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": user_message},
-            ],
+            "messages": messages,
             "max_tokens": max_tokens,
             "temperature": 0.7,
             # Thinking is on by default: slower, billed as output, and it ignores temperature.
             "thinking": {"type": "disabled"},
-            "response_format": {"type": "json_object"},
+            "response_format": {"type": "json_object"},  # it has no strict schema: voice.parse checks every reply
             "stream": False,
         }
+
+    def _post(self, user_message: str, max_tokens: int) -> dict:
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user_message}]
+        payload = self._payload(messages, max_tokens)
         try:
             with httpx.Client(timeout=self._timeout, transport=self._transport) as http:
                 resp = http.post(self._url, json=payload, headers={"Authorization": f"Bearer {self._api_key}"})
@@ -123,9 +121,9 @@ class DeepSeekFeedbackClient:
             return resp.json()
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
-            raise FeedbackError(f"DeepSeek HTTP {status}", http_code(status)) from None
+            raise FeedbackError(f"{self.label} HTTP {status}", http_code(status)) from None
         except Exception as exc:
             code = "timeout" if isinstance(exc, httpx.TimeoutException) else "bad_reply"
             if isinstance(exc, httpx.TransportError) and code != "timeout":
                 code = "network"
-            raise FeedbackError(f"DeepSeek request failed: {type(exc).__name__}", code) from None
+            raise FeedbackError(f"{self.label} request failed: {type(exc).__name__}", code) from None

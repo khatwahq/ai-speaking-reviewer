@@ -8,10 +8,8 @@ import anthropic
 from ..health import http_code
 from .deepseek import FeedbackError
 from .models import FeedbackInput, FeedbackResult
-from .prompt import SYSTEM_PROMPT, build_user_message
+from .prompt import MAX_TOKENS, SCHEMA, SYSTEM_PROMPT, build_user_message
 
-# Arabic costs more tokens than English; evaluation (60 words) + up to 10 one-line explanations. Thinking is off.
-MAX_TOKENS = 900
 _PER_MILLION = 1_000_000
 # A refusal before any output is billed in these categories only; one after some output always is.
 # Source: platform.claude.com/docs/en/build-with-claude/refusals-and-fallback/pricing (25 Dec).
@@ -83,7 +81,7 @@ class AnthropicFeedbackClient:
         except Exception as exc:
             raise FeedbackError(f"Anthropic request failed: {type(exc).__name__}", "bad_reply", cost) from None
         if resp.stop_reason == "max_tokens":
-            # Cut off: the JSON is probably unfinished and the service will use the template text.
+            # Cut off: the JSON is unfinished and the service will refuse it.
             log.warning("anthropic feedback reply cut at max_tokens (%s output tokens)", out)
         return FeedbackResult(text, "anthropic", read, tokens_in, out, cost, "anthropic")
 
@@ -96,7 +94,7 @@ class AnthropicFeedbackClient:
                 system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
                 messages=[{"role": "user", "content": user_message}],
                 thinking={"type": "disabled"},  # a short reply: no hidden reasoning to wait for or pay for
-                output_config={"effort": "low"},
+                output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
             )
             _ = resp.stop_reason, resp.usage  # a reply that is not a message at all fails here
             return resp

@@ -19,6 +19,7 @@ from speaking_reviewer.models import Assessment, AssessmentStatus, UnchargedSpen
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.storage import get_storage
 from tests.conftest import ADMIN
+from tests.feedback.replies import reply
 from tests.test_pipeline import FakeFeedback, azure, submit
 
 DATA = FeedbackInput(accuracy=80, fluency=80, completeness=80, transcript="a", reference_text="a")
@@ -155,7 +156,7 @@ def test_a_missing_completeness_is_the_share_of_words_that_were_read(client, ten
 
 def test_negative_token_counts_do_not_cost_the_result(client, tenant, db):
     usage = {"prompt_cache_hit_tokens": -5, "prompt_cache_miss_tokens": 10, "completion_tokens": -1}
-    body = {"choices": [{"message": {"content": "أحسنت! قراءتك واضحة."}}], "usage": usage}
+    body = {"choices": [{"message": {"content": reply()}}], "usage": usage}
     deepseek = DeepSeekFeedbackClient("k", transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)))
     submit(client, tenant)
     jobs.run_once(db, AssessmentPipeline(azure(), get_storage(), deepseek))

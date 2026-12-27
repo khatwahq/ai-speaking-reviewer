@@ -4,9 +4,11 @@ No database access here; jobs.run_once commits the returned result and the charg
 transcript for the tenant; feedback.deepseek never sends it out.
 """
 
+from collections.abc import Callable
 from datetime import timedelta
 
 from speaking_reviewer import jobs, ledger, uncharged
+from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
 from speaking_reviewer.feedback.voice import VERSION
@@ -66,7 +68,9 @@ class AssessmentPipeline:
         observe: Observer = ignore,  # told the outcome of every provider call (the worker records it)
         lost: uncharged.Recorder = uncharged.ignore,  # told what a call cost that no client is charged for
         pause: Pause = NO_PAUSE,  # shared by all workers while the provider answers 429
+        settings: Callable[[], Settings] = get_settings,  # asked once per recording (the worker: runtime.current)
     ):
+        self.settings = settings
         self.pause = pause
         self.lost = lost
         self.observe = observe
@@ -92,6 +96,7 @@ class AssessmentPipeline:
         return result
 
     def __call__(self, job: Assessment) -> jobs.Outcome:
+        settings = self.settings()  # before anything is paid, and the same until this recording is done
         audio = self.storage.read(job.audio_path)
         try:
             result = self._assess(audio, job)
@@ -117,6 +122,7 @@ class AssessmentPipeline:
             self.feedback_client,
             self.observe,
             self.lost,
+            settings,
         )
         paid = feedback.provider or feedback.source
         ds = paid == "deepseek"  # the old deepseek_* columns keep meaning "DeepSeek attempts only"

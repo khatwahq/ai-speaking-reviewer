@@ -72,7 +72,7 @@ Microsoft. A class that finishes an exam together would wait in one line, so be 
   the free month starts again (we count the UTC calendar month).
 
 ## Feedback providers (the Arabic comment on each result)
-`AISR_FEEDBACK_PROVIDERS` is the order to try, default `anthropic,deepseek,template`. The first provider that answers
+`AISR_FEEDBACK_PROVIDERS` is the order to try, default `anthropic,deepseek,template`. **The panel can change the order while the service runs; its choice then wins over this line** (`GET /admin/settings` shows both). The first provider that answers
 wins; a timeout (8 s) or error falls through to the next, and `template` (fixed Arabic text, free, no network) ends every
 chain, so a student always gets a comment. A provider without a key is skipped. A typo in the list stops the service at
 startup. Only the provider that answered is charged to the ledger, so an attempt is never billed twice. Claude Haiku 5.5
@@ -90,6 +90,8 @@ unsupported parameter, no credit). Students still get the next provider or the t
 attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a warning and counts as an answer that breaks our rules.
 
 ## Operating notes
+- `OPS_ALERT setting ... cannot be used`: a setting stored by the panel is not valid for this version (after a rollback, or edited by hand).
+  The service goes on with the last good value, after a restart with `.env`. Set it again on the panel.
 - Startup fails fast: the API and the worker refuse to start when `AISR_ADMIN_KEY` or `AISR_KEY_PEPPER` is empty, or when any
   key holds a `# comment` (Docker Compose reads `KEY=   # text` as the value `# text`). The error names the setting, never a value. `api` and `worker` have container healthchecks (`/healthz`; the worker
   touches a heartbeat file every few seconds), and `docker compose ps` shows `unhealthy` for a stuck one. The worker has a

@@ -281,6 +281,19 @@ class ProviderBalance(Base):
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class SettingVersion(Base):
+    """What the panel changed (runtime.py): the newest row is the state. Append only, by a database trigger."""
+
+    __tablename__ = "setting_versions"
+    __table_args__ = (CheckConstraint("version > 0", name="ck_setting_version_positive"),)
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    changed_by: Mapped[str] = mapped_column(String(128))  # the Control Plane's user reference
+    changes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{name, before, after}]; null = the .env default
+    overrides: Mapped[dict[str, Any]] = mapped_column(JSONB)  # everything set by the panel after this change
+
+
 class ProviderCostReport(Base):
     """What the provider's own report said one UTC month cost us (see balances.py). Append only, by a trigger."""
 

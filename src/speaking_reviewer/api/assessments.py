@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import ledger
+from speaking_reviewer import ledger, runtime
 from speaking_reviewer.api.deps import current_tenant
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
@@ -59,9 +59,20 @@ class AssessmentOut(BaseModel):
     transcript: str | None = None  # for the tenant only
     billed_seconds: float | None = None
     error: str = ""
+    notice: str | None = None  # Arabic, for the student: why this recording waits. Only while the service is paused
 
 
-def _out(a: Assessment) -> AssessmentOut:
+DEFAULT_NOTICE = "التقييم متوقف شوية. تسجيلك محفوظ، وهنقيّمه أول ما نرجع."
+
+
+def _notice(db: Session, a: Assessment) -> str | None:
+    if a.status != AssessmentStatus.QUEUED:
+        return None
+    s = runtime.read(db).settings
+    return (s.service_message or DEFAULT_NOTICE) if s.service_state == "paused" else None
+
+
+def _out(db: Session, a: Assessment) -> AssessmentOut:
     # Once a run has started, an unfinished job is "under review" to the caller; errors only show once it gave up.
     status = a.status.value
     if a.runs and a.status in (AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING):
@@ -76,6 +87,7 @@ def _out(a: Assessment) -> AssessmentOut:
         status=status,
         locale=a.language,
         error=a.error if a.status == AssessmentStatus.FAILED else "",
+        notice=_notice(db, a),
     )
 
 
@@ -93,11 +105,11 @@ def _locale(locale: str | None, language: str | None) -> str:
     return code
 
 
-def _same_attempt(existing: Assessment, chosen: str | None) -> AssessmentOut:
+def _same_attempt(db: Session, existing: Assessment, chosen: str | None) -> AssessmentOut:
     """A repeat of an attempt_id is the same job, unless it names a different locale (then it is another request)."""
     if chosen is not None and chosen != existing.language:
         raise HTTPException(409, "attempt_id reused with a different request")
-    return _out(existing)
+    return _out(db, existing)
 
 
 @router.post(
@@ -122,7 +134,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     same_attempt = select(Assessment).where(Assessment.tenant_id == tenant.id, Assessment.attempt_id == attempt_id)
     existing = db.scalar(same_attempt)
     if existing is not None:  # the LMS retried the same attempt: same job, nothing stored or charged again
-        return _same_attempt(existing, explicit)
+        return _same_attempt(db, existing, explicit)
     if not any(c.isalnum() for c in reference_text):
         raise HTTPException(422, "reference_text has no words")
     try:
@@ -153,7 +165,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited
     if existing is not None:
-        return _same_attempt(existing, explicit)
+        return _same_attempt(db, existing, explicit)
     try:  # preflight: a NEW attempt needs time left. (Already-assessed attempts are never refused later.)
         ledger.check(db, tenant, student_ref, 1)
     except ledger.QuotaError as exc:
@@ -176,7 +188,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
     )
     db.add(job)
     db.commit()
-    return _out(job)
+    return _out(db, job)
 
 
 @router.get("/assessments/{assessment_id}", response_model=AssessmentOut)
@@ -188,4 +200,4 @@ def get_assessment(
     job = db.get(Assessment, assessment_id)
     if job is None or job.tenant_id != tenant.id:
         raise HTTPException(404, "assessment not found")
-    return _out(job)
+    return _out(db, job)

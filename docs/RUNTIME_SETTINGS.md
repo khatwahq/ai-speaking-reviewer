@@ -1,6 +1,6 @@
 # Running Khatwa AI from the Control Plane
 
-**Being built** (owner's request, 25 Dec). Works today: everything under "Azure", `feedback.chain`, the models and their prices,
+**Being built** (owner's request, 25 Dec). Works today: `service.state` and `service.message`, everything under "Azure", `feedback.chain`, the models and their prices,
 `GET` and `PATCH /admin/settings` and the history.
 Everything else on this page is still a plan. Everything except secrets becomes a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
@@ -138,7 +138,7 @@ in the LMS where it is the LMS's part.
 | Status | Body | Codes |
 | --- | --- | --- |
 | 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working` |
-| 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `required` |
+| 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `not_arabic`, `required` |
 | 429 | `{code, settings: [names]}` | `too_many_checks` |
 
 **Time:** an answer takes at most 15 s, also with a model check. If the panel gives up earlier, the change may still have

@@ -57,6 +57,7 @@ class ProviderOut(BaseModel):
 
 
 class ProvidersOut(BaseModel):
+    service_state: Literal["on", "paused"]  # paused: recordings wait on purpose, no provider is to blame
     providers: list[ProviderOut]
 
 
@@ -168,7 +169,7 @@ def list_providers(db: Session = Depends(get_session)):
             else {}
         )
         out.append(ProviderOut(**p, **times))
-    return ProvidersOut(providers=out)
+    return ProvidersOut(service_state=s.service_state, providers=out)
 
 
 @router.get("/balances", response_model=BalancesOut)

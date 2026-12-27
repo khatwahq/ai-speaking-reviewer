@@ -220,7 +220,7 @@ def build_client(provider: ProviderId, s: Settings):
 )
 def test_provider(provider: ProviderId, db: Session = Depends(get_session)):
     """One smallest real call (a fraction of a cent, charged to no tenant)."""
-    s = get_settings()
+    s = runtime.read(db, get_settings()).settings  # the model in use now
     if not next(p["configured"] for p in _describe(s) if p["id"] == provider):
         raise HTTPException(409, "provider not configured")
     if not health.claim_test(db, provider):

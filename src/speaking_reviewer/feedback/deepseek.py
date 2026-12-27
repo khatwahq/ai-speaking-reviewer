@@ -49,13 +49,13 @@ class DeepSeekFeedbackClient:
     ) -> None:
         self._api_key = api_key
         self._url = base_url.rstrip("/") + "/chat/completions"
-        self._model = model
+        self.model = model
         self._prices = (price_cache_hit, price_cache_miss, price_output)
         self._timeout = timeout
         self._transport = transport
 
     def __repr__(self) -> str:
-        return f"{type(self).__name__}(model={self._model!r})"
+        return f"{type(self).__name__}(model={self.model!r})"
 
     @classmethod
     def from_settings(cls, settings) -> "DeepSeekFeedbackClient | None":
@@ -101,7 +101,7 @@ class DeepSeekFeedbackClient:
 
     def _payload(self, messages: list[dict], max_tokens: int) -> dict:
         return {
-            "model": self._model,
+            "model": self.model,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": 0.7,

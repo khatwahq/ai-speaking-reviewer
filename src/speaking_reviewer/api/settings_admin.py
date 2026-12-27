@@ -98,7 +98,11 @@ def get_all(db: Session = Depends(get_session)):
 @router.patch(
     "",
     response_model=SettingsOut,
-    responses={409: {"description": "stale_version or provider_not_configured"}, 422: {"description": "Not valid"}},
+    responses={
+        409: {"description": "stale_version, provider_not_configured or model_not_working"},
+        422: {"description": "Not valid"},
+        429: {"description": "too_many_checks: 5 new models tried within an hour"},
+    },
 )
 def change(body: SettingsPatch, db: Session = Depends(get_session)):
     if "\x00" in body.changed_by:  # PostgreSQL cannot store it
@@ -109,7 +113,8 @@ def change(body: SettingsPatch, db: Session = Depends(get_session)):
         errors = {name.encode("utf-8", "replace").decode(): code for name, code in exc.errors.items()}
         return JSONResponse({"errors": errors}, 422)
     except runtime.Refused as exc:
-        return JSONResponse({"code": exc.code, "settings": exc.settings}, 409)
+        status = 429 if exc.code == "too_many_checks" else 409
+        return JSONResponse({"code": exc.code, "settings": exc.settings}, status)
 
 
 @router.get("/history", response_model=HistoryOut)

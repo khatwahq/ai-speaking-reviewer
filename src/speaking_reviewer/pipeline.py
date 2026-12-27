@@ -153,5 +153,7 @@ class AssessmentPipeline:
                 feedback_cost_micro_usd=feedback.cost_micro_usd,
                 storage_bytes=job.audio_bytes,
                 prosody_used=job.prosody,
+                feedback_model=feedback.model,
+                settings_version=settings.settings_version,
             ),
         )

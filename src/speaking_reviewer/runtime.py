@@ -5,7 +5,9 @@ newest row is the state and the table is the history. Read at the start of every
 """
 
 import logging
+import re
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,12 +15,30 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from speaking_reviewer import health, uncharged
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
+from speaking_reviewer.feedback.deepseek import FeedbackError
+from speaking_reviewer.feedback.service import BUILDERS
 from speaking_reviewer.models import SettingVersion
 
 log = logging.getLogger(__name__)
-FEEDBACK_PROVIDERS = ("anthropic", "deepseek")
+FEEDBACK_PROVIDERS = tuple(BUILDERS)
+MAX_PRICE = 100_000_000  # $100 per million tokens
+# What the panel calls each price -> the field of Settings that holds it.
+PRICES = {
+    "anthropic": {
+        "price_input": "anthropic_price_input_micro_usd",
+        "price_output": "anthropic_price_output_micro_usd",
+        "price_cached_input": "anthropic_price_cache_read_micro_usd",
+        "price_cache_write": "anthropic_price_cache_write_micro_usd",
+    },
+    "deepseek": {
+        "price_input": "deepseek_price_cache_miss_micro_usd",
+        "price_output": "deepseek_price_output_micro_usd",
+        "price_cached_input": "deepseek_price_cache_hit_micro_usd",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -50,6 +70,44 @@ def _check_chain(value: Any) -> str | None:
     return "repeated" if len(set(value)) < len(value) else None
 
 
+def _check_model(value: Any) -> str | None:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
+        return "wrong_type"
+    return "too_long" if len(value) > 100 else None
+
+
+def _check_price(value: Any) -> str | None:
+    if type(value) is not int:
+        return "wrong_type"
+    return None if 0 < value <= MAX_PRICE else "out_of_range"
+
+
+def _model(provider: str) -> Spec:
+    name = f"{provider}_model"
+    return Spec(
+        type="text",
+        default=lambda s: getattr(s, name),
+        check=_check_model,
+        use=lambda v: {name: v},
+        configured=lambda v, s: bool(getattr(s, f"{provider}_api_key")),  # without a key it cannot be tried
+        owner_only=True,
+        max=100,
+    )
+
+
+def _price(name: str) -> Spec:
+    return Spec(
+        type="integer",
+        default=lambda s: getattr(s, name),
+        check=_check_price,
+        use=lambda v: {name: v},
+        owner_only=True,
+        unit="micro_usd_per_million_tokens",
+        min=1,
+        max=MAX_PRICE,
+    )
+
+
 SPECS: dict[str, Spec] = {
     "feedback.chain": Spec(  # an empty list = only our template
         type="list",
@@ -61,6 +119,8 @@ SPECS: dict[str, Spec] = {
         max=len(FEEDBACK_PROVIDERS),
         choices=FEEDBACK_PROVIDERS,
     ),
+    **{f"feedback.{p}.model": _model(p) for p in PRICES},
+    **{f"feedback.{p}.{price}": _price(name) for p, prices in PRICES.items() for price, name in prices.items()},
 }
 
 
@@ -108,7 +168,7 @@ def read(db: Session, env: Settings | None = None) -> Runtime:
     env = env or get_settings()
     row = db.scalar(select(SettingVersion).order_by(SettingVersion.version.desc()).limit(1))
     stored = row.overrides if row else {}
-    values, problems, used = {}, {}, {}
+    values, problems, used = {}, {}, {"settings_version": row.version if row else 0}
     from_panel = set()
     for name, spec in SPECS.items():
         if name not in stored:
@@ -146,6 +206,41 @@ def current() -> Settings:
     return _last_read
 
 
+def _new_models(changes: dict[str, Any], now: Runtime, env: Settings) -> list[str]:
+    """The providers whose model this change replaces."""
+    out = []
+    for p in PRICES:
+        name = f"feedback.{p}.model"
+        if name in changes and (changes[name] or SPECS[name].default(env)) != now.values[name]:
+            out.append(p)
+    return out
+
+
+def _try_models(db: Session, providers: list[str], changes: dict[str, Any], now: Runtime, env: Settings) -> None:
+    """One smallest real call to each new model. Paid by us, so counted and limited."""
+    providers = [p for p in providers if getattr(env, f"{p}_api_key")]
+    if tired := [p for p in providers if not health.claim_model_check(db, p)]:
+        raise Refused("too_many_checks", [f"feedback.{p}.model" for p in tired])
+    used: dict[str, Any] = {}
+    for name, value in changes.items():
+        used |= SPECS[name].use(SPECS[name].default(env) if value is None else value)
+    settings = now.settings.model_copy(update=used)
+
+    def works(provider: str) -> bool:
+        try:
+            cost, ok = BUILDERS[provider](settings).ping(), True
+        except FeedbackError as exc:
+            cost, ok = exc.cost_micro_usd, False
+        uncharged.record(provider, "model_check", cost)
+        return ok
+
+    if providers:
+        with ThreadPoolExecutor(len(providers)) as pool:
+            results = list(pool.map(works, providers))
+        if broken := [f"feedback.{p}.model" for p, ok in zip(providers, results, strict=True) if not ok]:
+            raise Refused("model_not_working", broken)
+
+
 def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, env: Settings | None = None) -> Runtime:
     """Save all of `changes` as the version after `version`, or nothing. None removes a change: .env counts again."""
     env = env or get_settings()
@@ -160,6 +255,11 @@ def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, 
     now = read(db, env)
     if version != now.version:
         raise Refused("stale_version", [])
+    new_models = _new_models(changes, now, env)
+    # A new model at the old model's prices would show a wrong cost from the first recording on.
+    prices = [f"feedback.{p}.{price}" for p in new_models for price in PRICES[p]]
+    if forgotten := [n for n in prices if n not in changes]:
+        raise NotValid(dict.fromkeys(forgotten, "required"))
     if missing := [n for n, v in changes.items() if v is not None and not SPECS[n].configured(v, env)]:
         raise Refused("provider_not_configured", missing)
     before = now.row.overrides if now.row else {}  # names this version does not know stay as they are
@@ -167,6 +267,7 @@ def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, 
     history = [{"name": n, "before": before.get(n), "after": v} for n, v in changes.items() if before.get(n) != v]
     if not history:
         return now
+    _try_models(db, new_models, changes, now, env)
     db.add(SettingVersion(version=now.version + 1, changed_by=changed_by, changes=history, overrides=after))
     try:
         db.commit()

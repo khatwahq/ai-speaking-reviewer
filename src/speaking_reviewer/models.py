@@ -219,6 +219,9 @@ class UsageEntry(Base):
     prosody_used: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )  # charged at the higher rate
+    # NULL = recorded before these existed. The version names the prices the cost was computed with (setting_versions).
+    feedback_model: Mapped[str | None] = mapped_column(String(100))
+    settings_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -236,6 +239,9 @@ class ProviderHealth(Base):
     throttled_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     throttle_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How often the panel tried a new model in the hour that began at model_checks_from (each try is a paid call).
+    model_checks_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    model_checks: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class UnchargedSpend(Base):
@@ -246,7 +252,7 @@ class UnchargedSpend(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     provider: Mapped[str] = mapped_column(String(32))
-    kind: Mapped[str] = mapped_column(String(32))  # connection_test / failed_call / dropped_result
+    kind: Mapped[str] = mapped_column(String(32))  # connection_test / model_check / failed_call / dropped_result
     micro_usd: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

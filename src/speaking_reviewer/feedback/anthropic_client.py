@@ -31,13 +31,13 @@ class AnthropicFeedbackClient:
         timeout: float = 8.0,
         sdk=None,
     ) -> None:
-        self._model = model
+        self.model = model
         self._prices = (price_input, price_output, price_cache_read, price_cache_write)
         # No SDK retries: the chain falls through to the next provider instead, and the wait stays bounded.
         self._sdk = sdk or anthropic.Anthropic(api_key=api_key, timeout=timeout, max_retries=0)
 
     def __repr__(self) -> str:
-        return f"AnthropicFeedbackClient(model={self._model!r})"
+        return f"AnthropicFeedbackClient(model={self.model!r})"
 
     @classmethod
     def from_settings(cls, settings) -> "AnthropicFeedbackClient | None":
@@ -88,7 +88,7 @@ class AnthropicFeedbackClient:
     def _create(self, user_message: str, max_tokens: int):
         try:
             resp = self._sdk.messages.create(
-                model=self._model,
+                model=self.model,
                 max_tokens=max_tokens,
                 # The constant prompt first and marked cacheable (it only caches once it is long enough for the model).
                 system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
@@ -106,7 +106,7 @@ class AnthropicFeedbackClient:
                     "OPS_ALERT anthropic feedback request rejected: HTTP %s %s (model %s): %s",
                     exc.status_code,
                     type(exc).__name__,
-                    self._model,
+                    self.model,
                     str(getattr(exc, "message", ""))[:300],  # Anthropic's own error text; it never echoes the key
                 )
             raise FeedbackError(

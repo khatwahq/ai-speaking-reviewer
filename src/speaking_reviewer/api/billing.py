@@ -296,6 +296,15 @@ def _zone(tz: str) -> ZoneInfo:
         raise HTTPException(422, "unknown tz") from None
 
 
+def _report_days(from_date: date, to_date: date, tz: str) -> ZoneInfo:
+    zone = _zone(tz)
+    if to_date < from_date:
+        raise HTTPException(422, "'to' is before 'from'")
+    if (to_date - from_date).days >= MAX_SPEND_DAYS:
+        raise HTTPException(422, f"at most {MAX_SPEND_DAYS} days")
+    return zone
+
+
 @admin_router.get("/reports/costs", response_model=CostReport)
 def cost_report(
     from_date: Annotated[date | None, Query(alias="from", **DAY_RANGE)] = None,
@@ -377,11 +386,7 @@ def provider_spend(
     db: Session = Depends(get_session),
 ):
     """What we spent at each provider: the lifetime total, and each day of [from, to] in `tz` (at most 62 days)."""
-    _zone(tz)
-    if to_date < from_date:
-        raise HTTPException(422, "'to' is before 'from'")
-    if (to_date - from_date).days >= MAX_SPEND_DAYS:
-        raise HTTPException(422, f"at most {MAX_SPEND_DAYS} days")
+    _report_days(from_date, to_date, tz)
     as_of = db.scalar(select(func.now()))
 
     def day(created_at):
@@ -433,4 +438,84 @@ def provider_spend(
         total_micro_usd=total,
         unsplit_total_micro_usd=total - sum(p.total_micro_usd for p in providers),
         providers=providers,
+    )
+
+
+class Activity(BaseModel):
+    students: int = 0  # distinct
+    attempts: int = 0
+    billed_ms: int = 0
+
+
+class DayActivity(Activity):
+    day: date
+
+
+class TenantActivity(BaseModel):
+    tenant_id: uuid.UUID
+    slug: str
+    total: Activity  # lifetime
+    last_30d: Activity  # the 30 days ending with `to`
+    days: list[DayActivity]  # only days with attempts, inside [from, to]
+
+
+class ActivityReport(BaseModel):
+    """Counts only: no student is named or identified. Distinct students of several days cannot be added up."""
+
+    as_of: datetime
+    from_date: date = Field(serialization_alias="from")
+    to_date: date = Field(serialization_alias="to")
+    tz: str
+    tenants: list[TenantActivity]
+
+
+@admin_router.get("/reports/activity", response_model=ActivityReport)
+def activity_report(
+    from_date: Annotated[date, Query(alias="from", **DAY_RANGE)],
+    to_date: Annotated[date, Query(alias="to", **DAY_RANGE)],
+    tz: Annotated[str, Query(max_length=64)] = "Africa/Cairo",
+    db: Session = Depends(get_session),
+):
+    """How many students used Speaking at each client, per day, over 30 days and in total (charged attempts only)."""
+    zone = _report_days(from_date, to_date, tz)
+    # One snapshot for the queries below, so the days and the totals agree while attempts are being charged.
+    db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    as_of = db.scalar(select(func.now()))
+    counts = (
+        func.count(UsageEntry.student_ref.distinct()).label("students"),
+        func.count().label("attempts"),
+        func.sum(UsageEntry.billed_ms).label("billed_ms"),
+    )
+
+    def since(day: date):
+        return UsageEntry.created_at >= datetime.combine(day, time.min, zone)
+
+    until = UsageEntry.created_at < datetime.combine(to_date + timedelta(days=1), time.min, zone)
+    per_tenant = select(UsageEntry.tenant_id, *counts).group_by(UsageEntry.tenant_id)
+
+    def by_tenant(q) -> dict[uuid.UUID, Activity]:
+        return {r.tenant_id: Activity(**r._mapping) for r in db.execute(q)}
+
+    total = by_tenant(per_tenant)
+    last_30d = by_tenant(per_tenant.where(since(to_date - timedelta(days=29)), until))
+    day = cast(func.timezone(tz, UsageEntry.created_at), Date).label("day")
+    days: dict[uuid.UUID, list[DayActivity]] = {}
+    in_range = select(UsageEntry.tenant_id, day, *counts).where(since(from_date), until)
+    for r in db.execute(in_range.group_by(UsageEntry.tenant_id, "day").order_by("day")):
+        days.setdefault(r.tenant_id, []).append(DayActivity(**r._mapping))
+    return ActivityReport(
+        as_of=as_of,
+        from_date=from_date,
+        to_date=to_date,
+        tz=tz,
+        tenants=[
+            TenantActivity(
+                tenant_id=t.id,
+                slug=t.slug,
+                total=total.get(t.id, Activity()),
+                last_30d=last_30d.get(t.id, Activity()),
+                days=days.get(t.id, []),
+            )
+            for t in db.scalars(select(Tenant).order_by(Tenant.slug))
+        ],
     )

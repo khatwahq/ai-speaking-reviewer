@@ -288,3 +288,67 @@ def test_cost_report_refuses_bad_input_and_needs_the_admin_key(client, tenant):
     for params in bad:
         assert client.get("/admin/reports/costs", params=params, headers=ADMIN).status_code == 422, params
     assert client.get("/admin/reports/costs", headers=tenant["headers"]).status_code in (401, 403)
+
+
+def _spend(client, start="2026-12-01", end="2026-12-31", **params):
+    query = {"from": start, "to": end, **params}
+    r = client.get("/admin/reports/provider-spend", params=query, headers=ADMIN)
+    assert r.status_code == 200, r.text
+    report = r.json()
+    providers = {p["id"]: p for p in report["providers"]}
+    assert list(providers) == ["azure_speech", "anthropic", "deepseek"]
+    parts = sum(p["total_micro_usd"] for p in providers.values()) + report["unsplit_total_micro_usd"]
+    assert parts == report["total_micro_usd"] == _costs(client)["totals"]["cost_micro_usd"]
+    return report, providers
+
+
+def test_provider_spend_by_day_and_lifetime(client, tenant, db):
+    body = {"slug": "beta", "name": "Beta", "pool_minutes": 100, "default_student_minutes": 20}
+    other = client.post("/admin/tenants", json=body, headers=ADMIN).json()
+    _charge(db, tenant, "nov", 1000, 50, "anthropic", datetime(2026, 11, 20, 12, 0, tzinfo=UTC))
+    _charge(db, tenant, "a", 100, 7, "anthropic", datetime(2026, 12, 9, 21, 59, 59, tzinfo=UTC))
+    _charge(db, tenant, "b", 200, 5, "deepseek", datetime(2026, 12, 9, 22, 0, tzinfo=UTC))
+    _charge(db, other, "c", 300, 0, "template", datetime(2026, 12, 10, 12, 0, tzinfo=UTC))
+    _charge(db, tenant, "old", None, None, "", datetime(2026, 12, 12, 12, 0, tzinfo=UTC))
+    report, by_id = _spend(client)
+    assert (report["from"], report["to"], report["tz"], report["currency"]) == (
+        "2026-12-01",
+        "2026-12-31",
+        "Africa/Cairo",
+        "USD",
+    )
+    assert datetime.fromisoformat(report["as_of"]).tzinfo is not None
+    assert report["unsplit_total_micro_usd"] == 40  # shown, never guessed or dropped
+    # In Cairo (UTC+2 in December) "b" is already the 10th. November is in the lifetime total only.
+    assert by_id["azure_speech"] == {
+        "id": "azure_speech",
+        "total_micro_usd": 1600,
+        "first_day": "2026-11-20",
+        "days": [{"day": "2026-12-09", "micro_usd": 100}, {"day": "2026-12-10", "micro_usd": 500}],
+        "balance": None,
+    }
+    assert by_id["anthropic"]["total_micro_usd"] == 57
+    assert by_id["anthropic"]["days"] == [{"day": "2026-12-09", "micro_usd": 7}]
+    assert by_id["deepseek"]["days"] == [{"day": "2026-12-10", "micro_usd": 5}]
+    # The borders are local days, both included; UTC puts "b" on the 9th.
+    assert _spend(client, "2026-12-10", "2026-12-10")[1]["azure_speech"]["days"] == [
+        {"day": "2026-12-10", "micro_usd": 500}
+    ]
+    assert _spend(client, tz="UTC")[1]["azure_speech"]["days"][0] == {"day": "2026-12-09", "micro_usd": 300}
+
+
+def test_provider_spend_without_any_usage(client, tenant):
+    report, by_id = _spend(client)
+    assert report["total_micro_usd"] == 0
+    empty = {"total_micro_usd": 0, "first_day": None, "days": [], "balance": None}
+    assert by_id["deepseek"] == {"id": "deepseek", **empty}
+
+
+def test_provider_spend_refuses_bad_input_and_needs_the_admin_key(client, tenant):
+    url, good = "/admin/reports/provider-spend", {"from": "2026-12-01", "to": "2027-01-31"}
+    assert client.get(url, params=good, headers=ADMIN).status_code == 200  # 62 days
+    bad = ({"to": "2027-02-01"}, {"to": "2026-11-30"}, {"tz": "Mars/Base"}, {"tz": ""})
+    for change in bad:
+        assert client.get(url, params={**good, **change}, headers=ADMIN).status_code == 422, change
+    assert client.get(url, headers=ADMIN).status_code == 422
+    assert client.get(url, params=good, headers=tenant["headers"]).status_code in (401, 403)

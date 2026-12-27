@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import Date, cast, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ Currency = Literal["USD"]
 MAX_PRICE_MINOR = 1_000_000_000_000
 MAX_PACKS = 20
 MAX_REPORT_DAYS = 400
+MAX_SPEND_DAYS = 62
 
 
 class Pack(BaseModel):
@@ -287,6 +288,13 @@ def _cost_totals(records) -> CostTotals:
     return out
 
 
+def _zone(tz: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz)
+    except (ValueError, OSError, ZoneInfoNotFoundError):
+        raise HTTPException(422, "unknown tz") from None
+
+
 @admin_router.get("/reports/costs", response_model=CostReport)
 def cost_report(
     from_date: Annotated[date | None, Query(alias="from", **DAY_RANGE)] = None,
@@ -298,10 +306,7 @@ def cost_report(
 
     Leave out `from` and/or `to` for an open range (both = lifetime).
     """
-    try:
-        zone = ZoneInfo(tz)
-    except (ValueError, OSError, ZoneInfoNotFoundError):
-        raise HTTPException(422, "unknown tz") from None
+    zone = _zone(tz)
     if from_date and to_date and to_date < from_date:
         raise HTTPException(422, "'to' is before 'from'")
     q = select(
@@ -324,3 +329,90 @@ def cost_report(
         by_tenant.setdefault(r["tenant_id"], []).append(r)
     rows = [CostRow(tenant_id=t, **_cost_totals(rs).model_dump()) for t, rs in sorted(by_tenant.items())]
     return CostReport(from_date=from_date, to_date=to_date, rows=rows, totals=_cost_totals(records))
+
+
+class DaySpend(BaseModel):
+    day: date
+    micro_usd: int
+
+
+class ProviderBalance(BaseModel):
+    amount: str  # as the provider wrote it
+    currency: str
+    read_at: datetime
+
+
+class ProviderSpend(BaseModel):
+    id: Literal["azure_speech", "anthropic", "deepseek"]
+    total_micro_usd: int = 0  # lifetime; never goes down (the ledger is append-only)
+    first_day: date | None = None
+    days: list[DaySpend] = []  # only days with spend, inside [from, to]
+    balance: ProviderBalance | None = None  # null: no reading
+
+
+class ProviderSpendReport(BaseModel):
+    """The provider totals + unsplit_total_micro_usd = total_micro_usd, always."""
+
+    as_of: datetime
+    from_date: date = Field(serialization_alias="from")
+    to_date: date = Field(serialization_alias="to")
+    tz: str  # where a day starts and ends
+    currency: Currency = "USD"
+    total_micro_usd: int
+    unsplit_total_micro_usd: int  # recorded before the split existed: the provider is unknown
+    providers: list[ProviderSpend]
+
+
+@admin_router.get("/reports/provider-spend", response_model=ProviderSpendReport)
+def provider_spend(
+    from_date: Annotated[date, Query(alias="from", **DAY_RANGE)],
+    to_date: Annotated[date, Query(alias="to", **DAY_RANGE)],
+    tz: Annotated[str, Query(max_length=64)] = "Africa/Cairo",
+    db: Session = Depends(get_session),
+):
+    """What we spent at each provider: the lifetime total, and each day of [from, to] in `tz` (at most 62 days)."""
+    _zone(tz)
+    if to_date < from_date:
+        raise HTTPException(422, "'to' is before 'from'")
+    if (to_date - from_date).days >= MAX_SPEND_DAYS:
+        raise HTTPException(422, f"at most {MAX_SPEND_DAYS} days")
+    as_of = db.scalar(select(func.now()))
+    # One query for the totals and the days, so they agree while attempts are being charged.
+    records = db.execute(
+        select(
+            cast(func.timezone(tz, UsageEntry.created_at), Date).label("day"),
+            UsageEntry.provider,
+            UsageEntry.feedback_provider,
+            func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
+            func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
+            func.sum(UsageEntry.cost_micro_usd).label("cost"),
+        )
+        .group_by("day", UsageEntry.provider, UsageEntry.feedback_provider)
+        .order_by("day")
+    ).mappings()
+    spent: dict[str, dict[date, int]] = {"azure_speech": {}, "anthropic": {}, "deepseek": {}}
+    total = 0
+    for r in records:
+        total += int(r["cost"])
+        speech = "azure_speech" if r["provider"] == "azure" else r["provider"]
+        for name, amount in ((speech, int(r["speech"])), (r["feedback_provider"], int(r["feedback"]))):
+            if amount and name in spent:
+                spent[name][r["day"]] = spent[name].get(r["day"], 0) + amount
+    providers = [
+        ProviderSpend(
+            id=name,
+            total_micro_usd=sum(days.values()),
+            first_day=min(days, default=None),
+            days=[DaySpend(day=d, micro_usd=v) for d, v in days.items() if from_date <= d <= to_date],
+        )
+        for name, days in spent.items()
+    ]
+    return ProviderSpendReport(
+        as_of=as_of,
+        from_date=from_date,
+        to_date=to_date,
+        tz=tz,
+        total_micro_usd=total,
+        unsplit_total_micro_usd=total - sum(p.total_micro_usd for p in providers),
+        providers=providers,
+    )

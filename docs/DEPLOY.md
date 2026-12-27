@@ -55,6 +55,22 @@ that tenant's en-US attempts then cost **$1.30 per audio hour**. There is no ser
 Microsoft's pages list South Africa North with real-time transcription and no regional exclusion for pronunciation
 assessment, but do not confirm it by name: the first real call (smoke tool) is the proof, for each locale used.
 
+## Azure free tier (F0)
+For uploading content and light testing only: 5 free audio hours a month and **one call at a time**, both fixed by
+Microsoft. A class that finishes an exam together would wait in one line, so be on S0 before real students start.
+
+| `AISR_AZURE_SPEECH_TIER` | Keys needed | At the guard, or when Azure refuses the free key |
+| --- | --- | --- |
+| `S0` (default) | `AISR_AZURE_SPEECH_KEY` | not used |
+| `F0` | `AISR_AZURE_SPEECH_KEY_FREE` | recordings wait (`queued`), are never failed or scored 0, and are marked after the change to S0 or in the new month |
+| `auto` | both | the paid key takes over by itself; the worker logs `azure: now using tier S0` once |
+
+- The guard is `AISR_AZURE_FREE_GUARD_MINUTES` (280) of `AISR_AZURE_FREE_CAP_MINUTES` (300). Minutes are reserved in the
+  database before each call, over all workers, and kept in `azure_free_usage` (append-only).
+- Free attempts cost us 0 in the ledger. The client's minutes are counted as always.
+- Not documented by Microsoft, so **check with the first real calls**: that pronunciation assessment works on F0, and when
+  the free month starts again (we count the UTC calendar month).
+
 ## Feedback providers (the Arabic comment on each result)
 `AISR_FEEDBACK_PROVIDERS` is the order to try, default `anthropic,deepseek,template`. The first provider that answers
 wins; a timeout (8 s) or error falls through to the next, and `template` (fixed Arabic text, free, no network) ends every

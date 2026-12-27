@@ -129,6 +129,15 @@ The script never deletes old backups. The copy is on the same server, so it does
 3. One attempt through the LMS by a test student, seen by staff.
 4. **Owner:** go or no-go.
 
+## Move from Azure's free tier (F0) to S0 (owner, before real students start)
+1. Create a **second** Speech resource, tier **S0**, in the same region, with a budget alert. Do not upgrade the F0 one:
+   Microsoft says that can take several hours to apply.
+2. The owner types its key into `AISR_AZURE_SPEECH_KEY` and sets `AISR_AZURE_SPEECH_TIER=S0` (or `auto` to use the free
+   minutes first).
+3. `aic up -d` restarts the service with the new settings.
+4. On the panel, test the Azure connection and check that the tier in use is right. Recordings that were waiting are
+   marked within about 5 minutes.
+
 ## Update or roll back
 Take a backup (step 8), put the new digest in `AISR_IMAGE`, then `aic pull && aic up -d`. Attempts wait in the queue
 meanwhile. To go back, put the old digest in and repeat, but **ask the AI session first** if the new version changed the

@@ -24,6 +24,14 @@ class ProviderAuthError(ProviderTransientError):
     """The provider rejected our credentials (401/403): retry after operations fixes the key."""
 
 
+class ProviderWaitError(ProviderTransientError):
+    """The provider cannot take the call now, through no fault of the attempt: wait, without using up a run."""
+
+    def __init__(self, message: str = "", code: str | None = None, delay_seconds: float = 60) -> None:
+        super().__init__(message, code)
+        self.delay_seconds = delay_seconds
+
+
 class ProviderPermanentError(ProviderError):
     """Bad audio or missing config: retrying will not help."""
 

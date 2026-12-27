@@ -19,9 +19,10 @@ from speaking_reviewer.models import ProviderHealth
 from speaking_reviewer.providers.azure import (
     MICRO_USD_PER_HOUR,
     PROSODY_EXTRA_MICRO_USD_PER_HOUR,
-    AzurePronunciationProvider,
 )
+from speaking_reviewer.providers.azure_free import MS_PER_MIN, throttled_24h, used_ms
 from speaking_reviewer.providers.base import ProviderError
+from speaking_reviewer.providers.registry import azure_provider
 
 router = APIRouter(prefix="/admin/providers", dependencies=[Depends(require_admin)], tags=["admin"])
 
@@ -40,6 +41,13 @@ class ProviderOut(BaseModel):
     price_micro_usd_per_hour: int | None = None  # our estimate per audio hour; azure_speech only
     prosody_extra_micro_usd_per_hour: int | None = None
     prosody_locales: list[str] | None = None
+    # Azure's free tier; null for the others and when only the paid tier is set up.
+    tier: Literal["F0", "S0"] | None = None  # in use now; always set on azure_speech
+    tier_setting: Literal["F0", "S0", "auto"] | None = None
+    free_cap_ms: int | None = None  # Microsoft's monthly allowance
+    free_guard_ms: int | None = None  # where we stop: S0 takes over (auto) or recordings wait (F0)
+    free_used_ms: int | None = None  # this calendar month in UTC
+    throttled_24h: int | None = None
     last_ok_at: datetime | None = None
     last_error_at: datetime | None = None
     last_error_code: str | None = None
@@ -67,11 +75,14 @@ def _describe(s: Settings) -> list[dict]:
     def role(name: str) -> str:
         return "off" if name not in chain else "primary" if chain[0] == name else "fallback"
 
+    free, paid = s.azure_speech_tier != "S0", s.azure_speech_tier != "F0"
+    has_keys = (s.azure_speech_key_free or not free) and (s.azure_speech_key or not paid)
     return [
         {
             "id": "azure_speech",
-            "configured": bool(s.azure_speech_key and s.azure_speech_region),
-            "key_last4": _last4(s.azure_speech_key),
+            "configured": bool(has_keys and s.azure_speech_region),
+            "key_last4": _last4(s.azure_speech_key if paid else s.azure_speech_key_free),
+            "tier_setting": s.azure_speech_tier,
             "role": "primary" if s.provider.lower() == "azure" else "off",
             "region": s.azure_speech_region or None,
             "price_micro_usd_per_hour": MICRO_USD_PER_HOUR,
@@ -95,11 +106,27 @@ def _describe(s: Settings) -> list[dict]:
     ]
 
 
+def _free_tier(db: Session, s: Settings) -> dict:
+    if s.azure_speech_tier == "S0":
+        return {"tier": "S0"}
+    guard, used = s.azure_free_guard_minutes * MS_PER_MIN, used_ms(db)
+    return {
+        "tier": "S0" if s.azure_speech_tier == "auto" and used >= guard else "F0",
+        "free_cap_ms": s.azure_free_cap_minutes * MS_PER_MIN,
+        "free_guard_ms": guard,
+        "free_used_ms": used,
+        "throttled_24h": throttled_24h(db),
+    }
+
+
 @router.get("", response_model=ProvidersOut)
 def list_providers(db: Session = Depends(get_session)):
     seen = {h.provider: h for h in db.scalars(select(ProviderHealth))}
     out = []
-    for p in _describe(get_settings()):
+    s = get_settings()
+    for p in _describe(s):
+        if p["id"] == "azure_speech":
+            p |= _free_tier(db, s)
         h = seen.get(p["id"])
         times = {n: getattr(h, n) for n in ("last_ok_at", "last_error_at", "last_error_code")} if h else {}
         out.append(ProviderOut(**p, **times))
@@ -109,7 +136,7 @@ def list_providers(db: Session = Depends(get_session)):
 def build_client(provider: ProviderId, s: Settings):
     """The same client the worker uses, so the test proves the same key, region, model and parameters."""
     if provider == "azure_speech":
-        return AzurePronunciationProvider(s.azure_speech_key, s.azure_speech_region, timeout=10.0)
+        return azure_provider(s, timeout=10.0)
     if provider == "anthropic":
         return AnthropicFeedbackClient.from_settings(s)
     return DeepSeekFeedbackClient.from_settings(s)

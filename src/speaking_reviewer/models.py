@@ -240,6 +240,20 @@ class UnchargedSpend(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class AzureFreeUsage(Base):
+    """Audio time sent to Azure's free tier (see providers/azure_free.py). Append only, by a database trigger.
+
+    reserved: +ms before each call. throttled (429) / refused (key or quota): -ms, Azure did no work."""
+
+    __tablename__ = "azure_free_usage"
+    __table_args__ = (Index("ix_azure_free_usage_created_at", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    kind: Mapped[str] = mapped_column(String(16))
+    ms: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class ProviderBalance(Base):
     """What a provider said our prepaid balance was (see balances.py). Append only, by a database trigger."""
 

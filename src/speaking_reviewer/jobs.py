@@ -37,7 +37,12 @@ class PipelinePermanent(Exception):
 
 
 class PipelineBlocked(PipelineTransient):
-    """Our own fault (rejected provider key): retry until operations fixes it, without using up MAX_RUNS."""
+    """Not the attempt's fault (rejected provider key, free minutes used up): retry until it works, without using up
+    MAX_RUNS."""
+
+    def __init__(self, message: str = "", delay: timedelta | None = None) -> None:
+        super().__init__(message)
+        self.delay = delay or BLOCKED_DELAY
 
 
 BLOCKED_DELAY = timedelta(minutes=5)
@@ -108,7 +113,7 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
             status=AssessmentStatus.QUEUED,
             error=str(exc)[:500],
             free_runs=Assessment.free_runs + 1,
-            next_run_at=(now or _now()) + BLOCKED_DELAY,
+            next_run_at=(now or _now()) + exc.delay,
         )
     except PipelineTransient as exc:
         _retry(db, job_id, claimed, counted, str(exc), now or _now())

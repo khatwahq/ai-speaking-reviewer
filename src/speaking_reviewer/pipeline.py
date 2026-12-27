@@ -85,6 +85,8 @@ class AssessmentPipeline:
                 self.observe(name, exc.code)
             if isinstance(exc, ProviderWaitError) and exc.code == "rate_limited":
                 self.pause.start(name, exc.delay_seconds)
+            elif exc.cost_micro_usd or exc.code not in (None, "timeout", "network"):
+                self.pause.end(name)  # it answered, if only with an error (None without a cost: it was never asked)
             if exc.cost_micro_usd:
                 self.lost(name, "failed_call", exc.cost_micro_usd)
             raise

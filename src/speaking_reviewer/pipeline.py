@@ -4,6 +4,7 @@ No database access here; jobs.run_once commits the returned result and the charg
 transcript for the tenant; feedback.deepseek never sends it out.
 """
 
+import logging
 from collections.abc import Callable
 from datetime import timedelta
 
@@ -59,6 +60,9 @@ def scores(result: AssessmentResult) -> dict[str, int | None]:
     }
 
 
+log = logging.getLogger(__name__)
+
+
 class AssessmentPipeline:
     def __init__(
         self,
@@ -69,8 +73,10 @@ class AssessmentPipeline:
         lost: uncharged.Recorder = uncharged.ignore,  # told what a call cost that no client is charged for
         pause: Pause = NO_PAUSE,  # shared by all workers while the provider answers 429
         settings: Callable[[], Settings] = get_settings,  # asked once per recording (the worker: runtime.current)
+        provider_for: Callable[[Settings], Provider] | None = None,  # None: always `provider`
     ):
         self.settings = settings
+        self.provider_for = provider_for or (lambda _: provider)
         self.pause = pause
         self.lost = lost
         self.observe = observe
@@ -78,12 +84,12 @@ class AssessmentPipeline:
         self.storage = storage
         self.feedback_client = feedback_client  # None: built from the settings (template only without a key)
 
-    def _assess(self, audio: bytes, job: Assessment) -> AssessmentResult:
-        name = "azure_speech" if self.provider.name == "azure" else self.provider.name
+    def _assess(self, provider: Provider, audio: bytes, job: Assessment) -> AssessmentResult:
+        name = "azure_speech" if provider.name == "azure" else provider.name
         if wait := self.pause.seconds(name):
             raise ProviderWaitError(f"{name} answered 429: waiting", delay_seconds=wait)
         try:
-            result = self.provider.assess(audio, "wav", job.reference_text, job.language, prosody=job.prosody)
+            result = provider.assess(audio, "wav", job.reference_text, job.language, prosody=job.prosody)
         except ProviderError as exc:
             if exc.code is not None:  # None: the recording was unusable, which says nothing about the provider
                 self.observe(name, exc.code)
@@ -97,9 +103,14 @@ class AssessmentPipeline:
 
     def __call__(self, job: Assessment) -> jobs.Outcome:
         settings = self.settings()  # before anything is paid, and the same until this recording is done
+        try:
+            provider = self.provider_for(settings)
+        except ProviderPermanentError as exc:  # the panel chose a tier whose key this worker was not started with
+            log.critical("OPS_ALERT the chosen provider settings cannot be used, recordings wait: %s", exc)
+            raise jobs.PipelineBlocked(str(exc)) from None
         audio = self.storage.read(job.audio_path)
         try:
-            result = self._assess(audio, job)
+            result = self._assess(provider, audio, job)
         except ProviderWaitError as exc:
             raise jobs.PipelineBlocked(str(exc), timedelta(seconds=exc.delay_seconds)) from None
         except ProviderAuthError as exc:  # before its base class, ProviderTransientError

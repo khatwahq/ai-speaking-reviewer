@@ -9,7 +9,7 @@ from speaking_reviewer import balances, health, jobs, runtime, uncharged
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.pipeline import AssessmentPipeline
-from speaking_reviewer.providers import get_provider
+from speaking_reviewer.providers import ProviderInUse
 from speaking_reviewer.storage import get_storage
 
 log = logging.getLogger("speaking_reviewer.worker")
@@ -39,14 +39,16 @@ def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     get_settings().require_secrets()
-    # Built once, so a missing provider setting stops the worker here instead of failing every queued attempt.
+    # Built here once already, so a missing key stops the worker at startup instead of making every recording wait.
+    provider_for = ProviderInUse()
     pipeline = AssessmentPipeline(
-        get_provider(),
+        provider_for(runtime.current()),
         get_storage(),
         observe=health.record,
         lost=uncharged.record,
         pause=health.SHARED_PAUSE,
         settings=runtime.current,
+        provider_for=provider_for,
     )
     stop = threading.Event()
     for signum in (signal.SIGTERM, signal.SIGINT):

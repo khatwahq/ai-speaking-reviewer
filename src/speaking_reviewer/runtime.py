@@ -24,6 +24,8 @@ from speaking_reviewer.models import SettingVersion
 
 log = logging.getLogger(__name__)
 FEEDBACK_PROVIDERS = tuple(BUILDERS)
+TIERS = ("F0", "S0", "auto")
+PER_HOUR, MAX_HOUR = "micro_usd_per_hour", 20_000_000  # $20
 MAX_PRICE = 100_000_000  # $100 per million tokens
 # What the panel calls each price -> the field of Settings that holds it.
 PRICES = {
@@ -76,10 +78,35 @@ def _check_model(value: Any) -> str | None:
     return "too_long" if len(value) > 100 else None
 
 
-def _check_price(value: Any) -> str | None:
-    if type(value) is not int:
+def _check_tier(value: Any) -> str | None:
+    if not isinstance(value, str):
         return "wrong_type"
-    return None if 0 < value <= MAX_PRICE else "out_of_range"
+    return None if value in TIERS else "not_a_choice"
+
+
+def _has_tier_keys(tier: str, s: Settings) -> bool:
+    free, paid = tier != "S0" and not s.azure_speech_key_free, tier != "F0" and not s.azure_speech_key
+    return bool(s.azure_speech_region) and not free and not paid
+
+
+def _whole(name: str, unit: str, most: int) -> Spec:
+    """An owner's whole number from 1 to `most`, held by the field `name` of Settings."""
+
+    def check(value: Any) -> str | None:
+        if type(value) is not int:
+            return "wrong_type"
+        return None if 0 < value <= most else "out_of_range"
+
+    return Spec(
+        type="integer",
+        default=lambda s: getattr(s, name),
+        check=check,
+        use=lambda v: {name: v},
+        owner_only=True,
+        unit=unit,
+        min=1,
+        max=most,
+    )
 
 
 def _model(provider: str) -> Spec:
@@ -95,19 +122,6 @@ def _model(provider: str) -> Spec:
     )
 
 
-def _price(name: str) -> Spec:
-    return Spec(
-        type="integer",
-        default=lambda s: getattr(s, name),
-        check=_check_price,
-        use=lambda v: {name: v},
-        owner_only=True,
-        unit="micro_usd_per_million_tokens",
-        min=1,
-        max=MAX_PRICE,
-    )
-
-
 SPECS: dict[str, Spec] = {
     "feedback.chain": Spec(  # an empty list = only our template
         type="list",
@@ -119,8 +133,24 @@ SPECS: dict[str, Spec] = {
         max=len(FEEDBACK_PROVIDERS),
         choices=FEEDBACK_PROVIDERS,
     ),
+    "azure.tier": Spec(
+        type="choice",
+        default=lambda s: s.azure_speech_tier,
+        check=_check_tier,
+        use=lambda v: {"azure_speech_tier": v},
+        configured=_has_tier_keys,
+        owner_only=True,
+        choices=TIERS,
+    ),
+    "azure.free_guard_minutes": _whole("azure_free_guard_minutes", "minutes", 300),  # 300: Microsoft's own limit
+    "azure.price_per_hour": _whole("azure_price_per_hour_micro_usd", PER_HOUR, MAX_HOUR),
+    "azure.prosody_extra_per_hour": _whole("azure_prosody_extra_per_hour_micro_usd", PER_HOUR, MAX_HOUR),
     **{f"feedback.{p}.model": _model(p) for p in PRICES},
-    **{f"feedback.{p}.{price}": _price(name) for p, prices in PRICES.items() for price, name in prices.items()},
+    **{
+        f"feedback.{p}.{price}": _whole(name, "micro_usd_per_million_tokens", MAX_PRICE)
+        for p, prices in PRICES.items()
+        for price, name in prices.items()
+    },
 }
 
 

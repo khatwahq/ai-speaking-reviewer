@@ -4,14 +4,16 @@ import logging
 import threading
 from datetime import UTC, datetime, timedelta
 
+import anthropic
 import httpx
+import httpx2
 import pytest
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
 from speaking_reviewer import balances
 from speaking_reviewer.config import Settings
-from speaking_reviewer.models import ProviderBalance
+from speaking_reviewer.models import ProviderBalance, ProviderCostReport, ProviderReading
 
 from .conftest import ADMIN
 
@@ -84,16 +86,77 @@ def test_at_most_one_reading_an_hour_and_none_without_a_key(db):
     assert _count(db) == 1
 
 
-def test_only_one_worker_reads_at_a_time(db):
-    other = balances.get_session()
-    try:
-        holder = next(other)
-        assert holder.scalar(select(func.pg_try_advisory_xact_lock(balances.LOCK)))
-        assert not balances.snapshot(db, SETTINGS, _reply(_info()))
-        holder.rollback()
-        assert balances.snapshot(db, SETTINGS, _reply(_info()))
-    finally:
-        other.close()
+def test_many_workers_make_one_call_and_hold_nothing_during_it(db):
+    calls = []
+
+    def answer(_):
+        calls.append(1)
+        sessions = balances.get_session()
+        other = next(sessions)  # another worker arrives while this call is running
+        other.execute(text("SET LOCAL lock_timeout = '1s'"))
+        assert not balances.snapshot(other, SETTINGS, httpx.MockTransport(answer))
+        sessions.close()
+        return httpx.Response(200, json={"is_available": True, "balance_infos": [_info()]})
+
+    assert balances.snapshot(db, SETTINGS, httpx.MockTransport(answer))
+    assert len(calls) == 1 and _count(db) == 1
+
+
+@pytest.mark.parametrize(
+    ("header", "minutes"), [(None, 60), ("5", 60), ("7200", 120), ("99999999", 24 * 60), ("soon", 60)]
+)
+def test_after_a_failure_all_workers_wait_together(db, header, minutes):
+    headers = {} if header is None else {"Retry-After": header}
+    calls = []
+
+    def limited(_):
+        calls.append(1)
+        return httpx.Response(429, headers=headers)
+
+    for _ in range(3):
+        assert not balances.snapshot(db, SETTINGS, httpx.MockTransport(limited))
+    assert len(calls) == 1
+    wait = db.scalar(select(ProviderReading.next_try_at)) - datetime.now(UTC)
+    assert timedelta(minutes=minutes - 1) < wait <= timedelta(minutes=minutes)
+    db.execute(text("UPDATE provider_readings SET next_try_at = now() - interval '1 second'"))
+    db.commit()
+    assert balances.snapshot(db, SETTINGS, _reply(_info()))
+
+
+def test_a_clock_that_was_wrong_does_not_stop_the_readings(client, db):
+    _store(db, _info(total="1.00"), read_at=datetime.now(UTC) + timedelta(days=400))
+    db.add(ProviderReading(name="deepseek balance", next_try_at=datetime.now(UTC) + timedelta(days=400)))
+    db.commit()
+    assert _shown(client)["deepseek"] is None
+    assert balances.snapshot(db, SETTINGS, _reply(_info(total="2.00")))
+    assert _shown(client)["deepseek"]["amount"] == "2.00"
+
+
+@pytest.mark.parametrize(("sent", "kept"), [("0012.30", "12.30"), ("-0.45", "-0.45"), ("0", "0"), ("7", "7")])
+def test_plain_amounts_are_kept(sent, kept):
+    assert balances._amount(sent) == kept
+
+
+@pytest.mark.parametrize(
+    "bad", ["1_000", "1E+30", "\u0661\u0662", "12.30\n", " 1", "+1", "1,5", ".5", "", "Infinity", None, 5]
+)
+def test_anything_but_a_plain_decimal_is_refused(bad):
+    with pytest.raises(ValueError):
+        balances._amount(bad)
+
+
+def test_an_answer_that_drips_or_never_ends_is_cut(monkeypatch):
+    class Drip(httpx.SyncByteStream):
+        def __iter__(self):
+            for _ in range(200):
+                yield b" " * 1000
+
+    endless = httpx.MockTransport(lambda _: httpx.Response(200, stream=Drip()))
+    with pytest.raises(balances.BalanceError, match="too slow or too long"):
+        balances.read_deepseek(SETTINGS, endless)
+    monkeypatch.setattr(balances, "CALL_SECONDS", -1)
+    with pytest.raises(balances.BalanceError, match="too slow or too long"):
+        balances.read_deepseek(SETTINGS, _reply(_info()))
 
 
 def _raise(request):
@@ -153,11 +216,113 @@ def test_the_worker_thread_survives_errors_and_stops(monkeypatch):
 
     def fail(*_):
         calls.append(1)
-        if len(calls) == 2:
+        if calls.count(1) == 2:
             stop.set()
         raise RuntimeError("database down")
 
     monkeypatch.setattr(balances, "snapshot", fail)
     monkeypatch.setattr(balances, "CHECK_SECONDS", 0)
+    monkeypatch.setattr(balances, "snapshot_costs", lambda *_: calls.append("costs"))
     balances.keep_reading(stop)
-    assert len(calls) == 2
+    assert calls == [1, "costs", 1, "costs"]  # one that fails does not stop the other
+
+
+ADMIN_KEY = "not-a-real-admin-key-not-real"
+WITH_ADMIN = Settings(anthropic_admin_key=ADMIN_KEY)
+
+
+def _cost(*amounts, refreshed="2026-12-25T08:00:00Z", currency="USD"):
+    row = {"group": {}, "starting_at": "2026-12-01T00:00:00Z", "ending_at": "2026-12-25T11:00:00Z"}
+    costs = [{"amount": a, "list_amount": a, "currency": currency, "requests": 1} for a in amounts]
+    data = [{**row, "cost": c} for c in costs]
+    return {"data": data, "has_more": False, "next_page": None, "data_refreshed_at": refreshed}
+
+
+def _sdk(answer):
+    http = anthropic.DefaultHttpxClient(transport=httpx2.MockTransport(answer))
+    return anthropic.Anthropic(api_key=ADMIN_KEY, max_retries=0, http_client=http)
+
+
+def _money(client):
+    r = client.get("/admin/providers/balances", headers=ADMIN)
+    assert r.status_code == 200 and KEY not in r.text and ADMIN_KEY not in r.text
+    return {p["id"]: p for p in r.json()["providers"]}
+
+
+def test_anthropic_costs_ask_for_two_utc_months():
+    seen = []
+
+    def answer(request):
+        seen.append(request)
+        return httpx2.Response(200, json=_cost("41280.500000"))
+
+    now = datetime(2027, 1, 15, 10, 30, tzinfo=UTC)
+    rows = balances.read_anthropic_costs(WITH_ADMIN, now, _sdk(answer))
+    assert [(str(r["month"]), r["amount_cents"]) for r in rows] == [
+        ("2026-12-01", "41280.500000"),
+        ("2027-01-01", "41280.500000"),
+    ]
+    asked = [[datetime.fromisoformat(r.url.params[k]) for k in ("starting_at", "ending_at")] for r in seen]
+    january = datetime(2027, 1, 1, tzinfo=UTC)
+    assert asked == [[datetime(2026, 12, 1, tzinfo=UTC), january], [january, now]]
+    assert seen[0].url.path == "/v1/organizations/analytics/cost"
+    assert seen[0].headers["Authorization"] == f"Bearer {ADMIN_KEY}"
+
+
+def test_the_first_hour_of_a_month_and_a_month_without_data_are_skipped():
+    now = datetime(2027, 1, 1, 0, 30, tzinfo=UTC)
+    rows = balances.read_anthropic_costs(WITH_ADMIN, now, _sdk(lambda _: httpx2.Response(200, json=_cost("1"))))
+    assert [str(r["month"]) for r in rows] == ["2026-12-01"]
+    empty = _cost(refreshed=None)
+    assert balances.read_anthropic_costs(WITH_ADMIN, now, _sdk(lambda _: httpx2.Response(200, json=empty))) == []
+
+
+def test_costs_are_read_once_a_day_and_shown_in_dollars(client, db):
+    sdk = _sdk(lambda _: httpx2.Response(200, json=_cost("41280.500000")))
+    assert _money(client)["anthropic"]["reported_costs"] == []
+    assert not balances.snapshot_costs(db, Settings(anthropic_admin_key=""), sdk)
+    assert balances.snapshot_costs(db, WITH_ADMIN, sdk)
+    assert not balances.snapshot_costs(db, WITH_ADMIN, sdk)
+    shown = _money(client)["anthropic"]
+    assert shown["billing"] == "prepaid" and shown["balance"] is None
+    assert {(float(c["amount"]), c["currency"]) for c in shown["reported_costs"]} == {(412.805, "USD")}
+    months = [c["month"] for c in shown["reported_costs"]]
+    assert months == sorted(months, reverse=True) and 1 <= len(months) <= 2
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda _: httpx2.Response(401, json={"error": {"type": "authentication_error", "message": ADMIN_KEY}}),
+        lambda _: httpx2.Response(200, json=_cost("1", currency="EUR")),
+        lambda _: httpx2.Response(200, json=_cost("lots")),
+        lambda _: httpx2.Response(200, text="<html>"),
+    ],
+)
+def test_a_failed_cost_reading_keeps_the_last_one(client, db, caplog, answer):
+    old = datetime.now(UTC) - timedelta(days=2)
+    amount = {"amount_cents": "100", "currency": "USD"}
+    month = old.date().replace(day=1)
+    db.add(ProviderCostReport(provider="anthropic", month=month, data_until=old, read_at=old, **amount))
+    db.commit()
+    assert not balances.snapshot_costs(db, WITH_ADMIN, _sdk(answer))
+    (shown,) = _money(client)["anthropic"]["reported_costs"]
+    assert shown["amount"] == "1" and datetime.fromisoformat(shown["read_at"]) == old
+    assert "could not read anthropic costs" in caplog.text and ADMIN_KEY not in caplog.text
+
+
+def test_the_balance_object_is_the_same_in_both_answers(client, db):
+    _store(db, _info(), read_at=datetime.now(UTC))
+    money = _money(client)
+    assert list(money) == ["azure_speech", "anthropic", "deepseek"]
+    assert money["deepseek"]["balance"] == _shown(client)["deepseek"]
+    assert (money["deepseek"]["granted"], money["deepseek"]["topped_up"]) == ("2.34", "10.00")
+    assert (money["azure_speech"]["billing"], money["azure_speech"]["balance"]) == ("postpaid", None)
+
+
+def test_cost_reports_are_append_only_and_the_route_needs_the_admin_key(client, tenant, db):
+    for sql in ("DELETE FROM provider_cost_reports", "TRUNCATE provider_cost_reports"):
+        with pytest.raises(DBAPIError, match="append-only"):
+            db.execute(text(sql))
+        db.rollback()
+    assert client.get("/admin/providers/balances", headers=tenant["headers"]).status_code in (401, 403)

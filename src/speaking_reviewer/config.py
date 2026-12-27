@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     # Anthropic (Claude Haiku 5.5). Micro-USD per 1M tokens: $0.10 input, $0.50 output, $0.01 cache read, cache
     # write 1.25x input. Prompts under 100k tokens. Source: platform.claude.com/docs/en/about-claude/pricing (24 Dec).
     anthropic_api_key: str = ""
+    # Optional: an Admin key, to read Anthropic's own cost report once a day (balances.py). It can manage the whole
+    # organization, so leave it empty unless the owner wants that check.
+    anthropic_admin_key: str = ""
     anthropic_model: str = "claude-haiku-5-5"
     anthropic_price_input_micro_usd: int = 100_000
     anthropic_price_output_micro_usd: int = 500_000
@@ -73,6 +76,7 @@ class Settings(BaseSettings):
             "azure_speech_key",
             "azure_speech_key_free",
             "anthropic_api_key",
+            "anthropic_admin_key",
             "deepseek_api_key",
         )
         comments = ["AISR_" + name.upper() for name in keys if getattr(self, name).lstrip().startswith("#")]

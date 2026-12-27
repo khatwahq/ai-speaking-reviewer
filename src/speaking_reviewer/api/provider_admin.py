@@ -1,6 +1,7 @@
 """Provider status and connection test for the Control Plane. Never returns a key: at most its last 4 characters."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,7 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import health, uncharged
+from speaking_reviewer import balances, health, uncharged
+from speaking_reviewer.api.billing import ProviderBalance, balance_out
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
@@ -55,6 +57,27 @@ class ProviderOut(BaseModel):
 
 class ProvidersOut(BaseModel):
     providers: list[ProviderOut]
+
+
+class ReportedCost(BaseModel):
+    month: date  # its first day; a UTC month
+    amount: str  # dollars, a decimal string
+    currency: str
+    data_until: datetime  # later usage is not in it yet
+    read_at: datetime
+
+
+class ProviderMoney(BaseModel):
+    id: ProviderId
+    billing: Literal["prepaid", "postpaid"]
+    balance: ProviderBalance | None = None  # the same object as in /admin/reports/provider-spend
+    granted: str | None = None  # the part of the balance that is free credit
+    topped_up: str | None = None
+    reported_costs: list[ReportedCost] = []  # the provider's own report, newest month first
+
+
+class BalancesOut(BaseModel):
+    providers: list[ProviderMoney]
 
 
 class ProviderTestOut(BaseModel):
@@ -131,6 +154,35 @@ def list_providers(db: Session = Depends(get_session)):
         times = {n: getattr(h, n) for n in ("last_ok_at", "last_error_at", "last_error_code")} if h else {}
         out.append(ProviderOut(**p, **times))
     return ProvidersOut(providers=out)
+
+
+@router.get("/balances", response_model=BalancesOut)
+def list_balances(db: Session = Depends(get_session)):
+    """What the providers themselves say: DeepSeek's balance, Anthropic's cost report (with an Admin key)."""
+    deepseek = balances.latest(db).get("deepseek")
+    costs = [
+        ReportedCost(
+            month=c.month,
+            amount=format(Decimal(c.amount_cents) / 100, "f"),
+            currency=c.currency,
+            data_until=c.data_until,
+            read_at=c.read_at,
+        )
+        for c in balances.latest_costs(db)
+    ]
+    return BalancesOut(
+        providers=[
+            ProviderMoney(id="azure_speech", billing="postpaid"),
+            ProviderMoney(id="anthropic", billing="prepaid", reported_costs=costs),
+            ProviderMoney(
+                id="deepseek",
+                billing="prepaid",
+                balance=balance_out(deepseek),
+                granted=deepseek and deepseek.granted,
+                topped_up=deepseek and deepseek.topped_up,
+            ),
+        ]
+    )
 
 
 def build_client(provider: ProviderId, s: Settings):

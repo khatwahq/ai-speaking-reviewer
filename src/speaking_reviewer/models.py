@@ -181,6 +181,7 @@ class UsageEntry(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "idempotency_key"),
         CheckConstraint("billed_ms > 0", name="ck_ledger_positive"),
+        CheckConstraint("cost_micro_usd >= 0", name="ck_ledger_cost_not_negative"),
         Index("ix_ledger_cycle", "tenant_id", "cycle_start", "student_ref"),
     )
 
@@ -268,6 +269,30 @@ class ProviderBalance(Base):
     granted: Mapped[str] = mapped_column(String(32))
     topped_up: Mapped[str] = mapped_column(String(32))
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProviderCostReport(Base):
+    """What the provider's own report said one UTC month cost us (see balances.py). Append only, by a trigger."""
+
+    __tablename__ = "provider_cost_reports"
+    __table_args__ = (Index("ix_provider_cost_reports_latest", "provider", "month", "read_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    provider: Mapped[str] = mapped_column(String(32))
+    month: Mapped[date] = mapped_column(Date)  # its first day
+    amount_cents: Mapped[str] = mapped_column(String(32))  # a decimal string
+    currency: Mapped[str] = mapped_column(String(3))
+    data_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))  # later usage is not in it yet
+    read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ProviderReading(Base):
+    """When each reading of balances.py is next due, shared by all workers. A schedule, not a record."""
+
+    __tablename__ = "provider_readings"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    next_try_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AssessmentStatus(enum.StrEnum):

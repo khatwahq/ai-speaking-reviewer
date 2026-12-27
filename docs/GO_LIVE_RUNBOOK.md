@@ -117,6 +117,9 @@ You must see: the same two numbers twice (if students are active, the live count
 `30 2 * * * bash $HOME/ai/deploy/backup.sh /var/backups/aisr >> $HOME/ai/backup.log 2>&1`
 The script never deletes old backups. The copy is on the same server, so it does not survive losing the server.
 
+If you ever restore an **older** database for real, the lifetime spend goes back too: do «طابق الرصيد» again for every
+provider on the panel.
+
 ## 9. Survive a restart, and tell a human (ops)
 - `sudo reboot`; after two minutes `aic ps` must show everything healthy again, with the same number of workers.
 - Uptime check on `https://AI_DOMAIN/healthz`; disk alarm at 80%; and a check that sends `aic logs --since 10m worker | grep OPS_ALERT`

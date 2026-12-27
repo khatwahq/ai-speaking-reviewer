@@ -279,6 +279,7 @@ def test_cost_report_days_are_local_and_both_included(client, tenant, db):
 def test_cost_report_refuses_bad_input_and_needs_the_admin_key(client, tenant):
     bad = (
         {"tz": "Mars/Base"},
+        {"tz": "posixrules"},
         {"tz": "../etc/passwd"},
         {"tz": ""},
         {"from": "2026-12-11", "to": "2026-12-10"},

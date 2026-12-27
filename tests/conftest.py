@@ -19,6 +19,7 @@ from speaking_reviewer.db import get_session, reset_engine  # noqa: E402
 from speaking_reviewer.main import app  # noqa: E402
 
 ADMIN = {"X-Admin-Key": "test-admin-key"}
+APPEND_ONLY = ("usage_ledger", "tenant_setting_changes", "provider_balances")
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -39,15 +40,15 @@ def _clean():
     engine = create_engine(TEST_DB)
     with engine.begin() as c:
         # The ledger and the history refuse TRUNCATE; only this cleanup switches that off, inside its own transaction.
-        for table in ("usage_ledger", "tenant_setting_changes"):
+        for table in APPEND_ONLY:
             c.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER append_only"))
         c.execute(
             text(
-                "TRUNCATE provider_health, assessments, usage_ledger, extra_requests, student_limits, api_keys, "
-                "tenants RESTART IDENTITY CASCADE"
+                "TRUNCATE provider_balances, provider_health, assessments, usage_ledger, extra_requests, "
+                "student_limits, api_keys, tenants RESTART IDENTITY CASCADE"
             )
         )
-        for table in ("usage_ledger", "tenant_setting_changes"):
+        for table in APPEND_ONLY:
             c.execute(text(f"ALTER TABLE {table} ENABLE TRIGGER append_only"))
     engine.dispose()
 

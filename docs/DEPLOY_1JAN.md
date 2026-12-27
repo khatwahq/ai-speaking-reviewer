@@ -221,7 +221,7 @@ sleep 40; $C ps backend
 ```
 You must see: `OK: ... is complete.` and `backend` healthy. The panel is away for a few seconds.
 
-Then in the panel, on the AI screens (the clicks are in the panel's own guide, `docs/ELSAEED_KHATWA_AI.md`):
+Then in the panel, on the AI screens (the clicks are in the panel's own guide, `docs/KHATWA_AI_FIRST_CLIENT.md`):
 1. **Test connection** for Azure and for Anthropic. Both must be OK. **These are the first real calls ever made.** `auth`: wrong key;
    `not_found`: wrong region or model; `no_credit`: top up; anything else: send the code to the Supervisor.
 2. Create an **internal test client** with 60 minutes and issue its key.

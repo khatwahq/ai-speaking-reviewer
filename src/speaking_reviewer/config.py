@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # paused: recordings are accepted and wait, none is marked or paid. Normally changed on the panel (runtime.py).
     service_state: Literal["on", "paused"] = "on"
     service_message: str = ""  # what students read meanwhile
+    service_concurrency: int = 20  # marked at the same time, over all workers; above their number it does nothing
+    feedback_max_characters: int = 480  # the longest text a student reads (feedback/voice.py)
+    feedback_explained_words: int = 10  # wrong words that get their own note from the AI; the others get ours
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""

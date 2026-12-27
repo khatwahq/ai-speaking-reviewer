@@ -1,10 +1,9 @@
 # Running Khatwa AI from the Control Plane
 
-**Being built** (owner's request, 25 Dec). Works today: `service.state` and `service.message`, everything under "Azure", `feedback.chain`, the models and their prices,
-`GET` and `PATCH /admin/settings` and the history.
-Everything else on this page is still a plan. Everything except secrets becomes a setting the panel changes
+Works today, except two things: `recording.max_seconds` waits until the LMS reads it (lowering it now would refuse a
+recording the student has just made), and `openai` joins the lists with its adapter. Everything but secrets is a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
-a setting. Names assume that PRs #28 to #35 and the OpenAI adapter are merged.
+a setting.
 
 ## The settings
 "Owner" and "ops" are panel roles. The panel enforces them: this service sees one admin caller and stores who it was. It
@@ -15,9 +14,9 @@ Prices are shown here in dollars; the API sends whole micro-dollars, like the re
 
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
-| `service.state` | does not exist | owner, ops | `paused`: recordings are accepted and wait, nothing is marked or paid (see "Pause") | `on`, `paused` |
-| `service.message` | does not exist | owner, ops | the text students see during a pause | 1 to 200 characters, mostly Arabic; required to pause |
-| `service.concurrency` | the number of workers, `AISR_WORKERS` (3) | ops | recordings sent to Azure at the same time, over all workers; always 1 on F0 | 1 to 20; above the number of running workers it changes nothing, and the panel says so |
+| `service.state` | `AISR_SERVICE_STATE` (`on`) | owner, ops | `paused`: recordings are accepted and wait, nothing is marked or paid (see "Pause") | `on`, `paused` |
+| `service.message` | `AISR_SERVICE_MESSAGE` | owner, ops | the text students see during a pause | 1 to 200 characters, mostly Arabic; required to pause |
+| `service.concurrency` | `AISR_SERVICE_CONCURRENCY` (20); never more than the workers, `AISR_WORKERS` (3) | ops | recordings marked at the same time, over all workers; always 1 on F0 | 1 to 20; above the number of running workers it changes nothing |
 | `recording.max_seconds` | fixed in code: 30 | owner | longer recordings are refused (413) | 5 to 30. Not above 30: that is the most the way we call Azure accepts. The LMS recorder has its own limit and must read this one first |
 
 ### Azure

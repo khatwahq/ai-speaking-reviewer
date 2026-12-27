@@ -108,22 +108,22 @@ def _has_tier_keys(tier: str, s: Settings) -> bool:
     return bool(s.azure_speech_region) and not free and not paid
 
 
-def _whole(name: str, unit: str, most: int) -> Spec:
-    """An owner's whole number from 1 to `most`, held by the field `name` of Settings."""
+def _whole(name: str, unit: str, most: int, least: int = 1, owner_only: bool = True) -> Spec:
+    """A whole number from `least` to `most`, held by the field `name` of Settings."""
 
     def check(value: Any) -> str | None:
         if type(value) is not int:
             return "wrong_type"
-        return None if 0 < value <= most else "out_of_range"
+        return None if least <= value <= most else "out_of_range"
 
     return Spec(
         type="integer",
         default=lambda s: getattr(s, name),
         check=check,
         use=lambda v: {name: v},
-        owner_only=True,
+        owner_only=owner_only,
         unit=unit,
-        min=1,
+        min=least,
         max=most,
     )
 
@@ -168,6 +168,9 @@ SPECS: dict[str, Spec] = {
         max=len(FEEDBACK_PROVIDERS),
         choices=FEEDBACK_PROVIDERS,
     ),
+    "service.concurrency": _whole("service_concurrency", "recordings", 20, owner_only=False),
+    "feedback.max_characters": _whole("feedback_max_characters", "characters", 480, least=420),
+    "feedback.explained_words": _whole("feedback_explained_words", "words", 10, least=0),
     "azure.tier": Spec(
         type="choice",
         default=lambda s: s.azure_speech_tier,

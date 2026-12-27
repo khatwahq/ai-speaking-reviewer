@@ -26,11 +26,12 @@ def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
         heartbeat.touch()  # the container healthcheck: a worker stuck for minutes stops touching it
         sessions = get_session()
         try:
-            paused = runtime.current().service_state == "paused"
+            settings = runtime.current()
+            paused = settings.service_state == "paused"
             if paused != was_paused:
                 log.warning("worker: %s", "paused by the settings, recordings wait" if paused else "going on")
                 was_paused = paused
-            busy = not paused and jobs.run_once(next(sessions), pipeline)
+            busy = not paused and jobs.run_once(next(sessions), pipeline, limit=settings.service_concurrency)
         except Exception:  # database down and the like: the lease returns an interrupted job to the queue
             log.exception("worker: job loop failed")
             stop.wait(ERROR_SECONDS)

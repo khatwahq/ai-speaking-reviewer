@@ -185,3 +185,18 @@ def test_unsupported_format_and_missing_config():
         provider(lambda r: httpx.Response(200)).assess(b"x", "mp3", "x", "en-US")
     with pytest.raises(ProviderPermanentError):
         AzurePronunciationProvider("", "")
+
+
+def test_one_odd_entry_does_not_cost_the_whole_result():
+    def flat(**best):
+        words = [None, {"Word": "red", "AccuracyScore": 90, "ErrorType": "None"}, "x"]
+        scores = {"AccuracyScore": 80, "FluencyScore": 70, "CompletenessScore": 60, "Words": words}
+        body = {"RecognitionStatus": "Success", "NBest": [scores | best]}
+        return run(lambda _: httpx.Response(200, json=body))
+
+    r = flat(PronunciationAssessment={"AccuracyScore": False, "FluencyScore": 75}, PronScore=False)
+    assert (r.accuracy, r.fluency, r.completeness, r.overall) == (80, 75, 60, None)
+    assert [w.word for w in r.words] == ["red"]
+    assert flat(PronScore="NaN").overall is None
+    with pytest.raises(ProviderTransientError):  # a main score with no usable value anywhere is still no result
+        flat(AccuracyScore=False)

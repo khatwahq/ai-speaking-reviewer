@@ -53,9 +53,17 @@ def _detail(value) -> float:
         return 0.0
 
 
+def _usable(value) -> bool:
+    try:
+        return _number(value) is not None
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 def _score(name: str, *places: dict):
-    """The first place that has it: Microsoft's samples disagree on where each score sits, also within one answer."""
-    return next((p[name] for p in places if p.get(name) is not None), None)
+    """The first place with a usable value: Microsoft's samples disagree on where each score sits, also within one
+    answer. None when no place has one."""
+    return next((p[name] for p in places if _usable(p.get(name))), None)
 
 
 class AzurePronunciationProvider:
@@ -177,7 +185,12 @@ class AzurePronunciationProvider:
         overall = _score("PronScore", *places)
         prosody_score = _score("ProsodyScore", *places) if prosody else None  # paid for even if Azure gave none
         words = []
-        for w in best.get("Words") or []:
+        listed = best.get("Words") or []
+        if not isinstance(listed, list) or (listed and not any(isinstance(w, dict) for w in listed)):
+            raise TypeError("Words")  # showing no wrong word would be a guess
+        for w in listed:
+            if not isinstance(w, dict):
+                continue  # an odd entry must not cost the whole result, and a paid call at every retry
             nested = w.get("PronunciationAssessment") or {}  # flat in the REST API, nested in the SDK's JSON
             phonemes = tuple(
                 PhonemeResult(
@@ -190,7 +203,7 @@ class AzurePronunciationProvider:
                 WordResult(
                     word=str(w.get("Word") or ""),
                     accuracy=_detail(_score("AccuracyScore", nested, w)),  # an omitted word may have none
-                    error_type=str(_score("ErrorType", nested, w) or "None"),
+                    error_type=str(nested.get("ErrorType") or w.get("ErrorType") or "None"),
                     phonemes=phonemes,
                 )
             )

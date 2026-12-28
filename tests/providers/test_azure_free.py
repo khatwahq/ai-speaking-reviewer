@@ -15,7 +15,14 @@ from speaking_reviewer.api import provider_admin
 from speaking_reviewer.config import Settings
 from speaking_reviewer.models import Assessment, AssessmentStatus, AzureFreeUsage, ProviderHealth, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
-from speaking_reviewer.providers import ProviderPermanentError, ProviderWaitError, azure_free, get_provider
+from speaking_reviewer.providers import (
+    ProviderAuthError,
+    ProviderPermanentError,
+    ProviderTransientError,
+    ProviderWaitError,
+    azure_free,
+    get_provider,
+)
 from speaking_reviewer.providers.audio import prepare_audio
 from speaking_reviewer.providers.azure import AzurePronunciationProvider
 from speaking_reviewer.providers.azure_free import AzureFreeTier, month_start, throttled_24h, used_ms
@@ -370,3 +377,47 @@ def test_retry_after_is_honoured_within_a_limit(header, seconds):
     with pytest.raises(ProviderWaitError) as ei:
         _assess(AzurePronunciationProvider(PAID, "testregion", transport=http))
     assert ei.value.delay_seconds == seconds
+
+
+@pytest.mark.parametrize(
+    ("error", "over"),
+    [
+        (ProviderPermanentError("no speech", None), False),  # refused by us: Azure was never asked
+        (ProviderTransientError("timed out", "timeout"), False),  # no answer at all
+        (ProviderTransientError("HTTP 500", "server_error"), True),
+        (ProviderAuthError("HTTP 401", "auth"), True),
+        (ProviderWaitError("no free minutes"), False),
+    ],
+)
+def test_any_answer_but_a_429_ends_the_pause(client, tenant, db, error, over):
+    class Broken:
+        name = "azure"
+
+        def assess(self, *a, **kw):
+            raise error
+
+    def paused():
+        return db.get(ProviderHealth, "azure_speech", populate_existing=True).throttled_since is not None
+
+    submit(client, tenant)
+    health.start_pause("azure_speech", 0)  # it is over at once: this recording is the one that tries
+    assert paused()
+    jobs.run_once(db, AssessmentPipeline(Broken(), get_storage(), observe=health.record, pause=health.SHARED_PAUSE))
+    assert paused() is not over
+
+
+def test_silence_that_azure_heard_and_billed_ends_the_pause(client, tenant, db):
+    silence = ProviderPermanentError("azure could not recognize speech")
+    silence.cost_micro_usd = 5
+
+    class Silent:
+        name = "azure"
+
+        def assess(self, *a, **kw):
+            raise silence
+
+    submit(client, tenant)
+    health.start_pause("azure_speech", 0)
+    jobs.run_once(db, AssessmentPipeline(Silent(), get_storage(), pause=health.SHARED_PAUSE))
+    row = db.get(ProviderHealth, "azure_speech", populate_existing=True)
+    assert (row.throttled_since, row.paused_until, row.last_ok_at) == (None, None, None)

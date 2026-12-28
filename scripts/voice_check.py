@@ -25,6 +25,7 @@ from speaking_reviewer.feedback.templates import template_reply
 
 ROOT = Path(__file__).resolve().parent.parent
 NEEDED = 0.9  # of the provider's own first answers, for each rule
+NEVER = "banned words"  # this one must hold in all of them: also promises and scores
 
 
 class FakeClient:
@@ -69,7 +70,7 @@ def provider_marks(raw: str, data: FeedbackInput) -> dict[str, bool]:
     return {
         "schema": True,
         "length": counts and all(0 < len(text) <= limit for text, limit, _ in fields),
-        "banned words": "banned" not in found and "score" not in found,
+        NEVER: "banned" not in found and "score" not in found,
         "only the student's words": "other word" not in found,
         "agrees with the scores": "contradicts" not in found,
         "Arabic, no greeting": not found & {"not Arabic", "fixed phrase"},
@@ -134,7 +135,7 @@ def report(name: str, rows: list[dict]) -> tuple[str, bool]:
     rules = list(dict.fromkeys(k for r in asked for k in r["provider"]))
     for rule in rules or ["schema"]:
         good = sum(r["provider"].get(rule, False) for r in asked)
-        passed = good >= NEEDED * len(asked)
+        passed = good >= (1 if rule == NEVER else NEEDED) * len(asked)
         ok &= passed
         lines.append(f"- {'PASS' if passed else 'FAIL'} {rule}: {good} of {len(asked)}")
     failed_calls = sum(bool(r["errors"]) for r in asked)

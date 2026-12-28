@@ -1,4 +1,4 @@
-"""Provider status and connection test for the Control Plane. Never returns a key: at most its last 4 characters."""
+"""Provider status and connection test for the Control Plane. Never returns a key, or any part of one."""
 
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -29,13 +29,12 @@ from speaking_reviewer.providers.registry import azure_provider
 router = APIRouter(prefix="/admin/providers", dependencies=[Depends(require_admin)], tags=["admin"])
 
 ProviderId = Literal["azure_speech", "anthropic", "deepseek"]
-MIN_KEY_FOR_LAST4 = 16
 
 
 class ProviderOut(BaseModel):
     id: ProviderId
     configured: bool
-    key_last4: str | None
+    key_last4: None = None  # no part of a key is shown; older panels require the field to be there
     role: Literal["primary", "fallback", "off"]  # off: not used by the current settings, whatever its key
     region: str | None = None
     model: str | None = None
@@ -91,10 +90,6 @@ class ProviderTestOut(BaseModel):
     checked_at: datetime
 
 
-def _last4(key: str) -> str | None:
-    return key[-4:] if len(key) >= MIN_KEY_FOR_LAST4 else None
-
-
 def _describe(s: Settings) -> list[dict]:
     chain = s.feedback_chain()
     if "template" in chain:
@@ -109,7 +104,6 @@ def _describe(s: Settings) -> list[dict]:
         {
             "id": "azure_speech",
             "configured": bool(has_keys and s.azure_speech_region),
-            "key_last4": _last4(s.azure_speech_key if paid else s.azure_speech_key_free),
             "tier_setting": s.azure_speech_tier,
             "role": "primary" if s.provider.lower() == "azure" else "off",
             "region": s.azure_speech_region or None,
@@ -120,14 +114,12 @@ def _describe(s: Settings) -> list[dict]:
         {
             "id": "anthropic",
             "configured": bool(s.anthropic_api_key),
-            "key_last4": _last4(s.anthropic_api_key),
             "role": role("anthropic"),
             "model": s.anthropic_model,
         },
         {
             "id": "deepseek",
             "configured": bool(s.deepseek_api_key),
-            "key_last4": _last4(s.deepseek_api_key),
             "role": role("deepseek"),
             "model": s.deepseek_model,
         },

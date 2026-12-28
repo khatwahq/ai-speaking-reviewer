@@ -52,3 +52,5 @@ jobs:
           subject-name: ghcr.io/khatwahq/ai-speaking-reviewer
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          # A record on GitHub's "linked artifacts" page needs one more permission and nothing here reads it.
+          create-storage-record: false

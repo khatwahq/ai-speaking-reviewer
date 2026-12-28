@@ -15,6 +15,11 @@ docker build --quiet -t aisr:rehearsal .
 
 step "Settings as the owner types them"
 cp -r deploy "$work/deploy"
+# GitHub's runners sometimes already have something on 443: publish on spare ports here. The server uses 80 and 443.
+grep -q 'ports: \["80:80", "443:443"\]' "$work/deploy/compose.prod.yml" || { echo "the proxy's ports changed: update this script" >&2; exit 1; }
+sed -i 's|ports: \["80:80", "443:443"\]|ports: ["18080:80", "18443:443"]|' "$work/deploy/compose.prod.yml"
+echo "listening on 80/443 before the start (normally nothing):"
+sudo ss -ltnp '( sport = :80 or sport = :443 )' | tail -n +2
 bash "$work/deploy/init-env.sh"
 env="$work/deploy/.env"
 same "$(stat -c %a "$env")" 600
@@ -40,7 +45,7 @@ same "$(aic ps -a --format '{{.Service}} {{.ExitCode}}' migrate)" "migrate 0"
 same "$(aic ps --format '{{.Health}}' worker | sort | uniq -c | xargs)" "3 healthy"
 
 step "The door"
-site=https://localhost
+site=https://localhost:18443
 code() { curl -sk -o /dev/null -w '%{http_code}' "$@"; }
 for _ in $(seq 20); do [ "$(code $site/healthz)" = 200 ] && break; sleep 1; done
 same "$(curl -sk $site/healthz)" '{"status":"ok"}'

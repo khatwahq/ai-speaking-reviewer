@@ -72,12 +72,18 @@ aic run --rm --no-deps -T -v "$work/samples:/samples:ro" -e AISR_SMOKE_API_KEY a
   python -m speaking_reviewer.smoke --url http://api:8000 --wav /samples/tone.wav --text "a short sentence" --locale en-US
 
 step "Backup, and the backup restores"
-bash "$work/deploy/backup.sh" "$work/backup"
-same "$(sudo find "$work/backup/audio" -type f | wc -l | xargs)" 1
+for _ in 1 2; do # the second night copies nothing twice and still may read what the first one wrote
+  said=$(bash "$work/deploy/backup.sh" "$work/backup")
+  same "${said##*, }" "1 recordings"
+  sleep 1 # the dumps are named by the second
+done
+recording=$(find "$work/backup/audio" -type f)
+cat "$recording" >/dev/null
+same "$(stat -c '%U %a' "$recording")" "$(id -un) 600"
 docker run -d --rm --name aisr-restore -e POSTGRES_PASSWORD=x "$(aic config --images db | grep postgres)" >/dev/null
 for _ in $(seq 30); do docker exec aisr-restore psql -h 127.0.0.1 -U postgres -c 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
 docker exec aisr-restore psql -qU postgres -c 'CREATE ROLE aisr'
-docker exec -i aisr-restore pg_restore -U postgres -d postgres --exit-on-error < "$(ls "$work"/backup/db/*.dump)"
+docker exec -i aisr-restore pg_restore -U postgres -d postgres --exit-on-error < "$(ls -t "$work"/backup/db/*.dump | head -1)"
 q='SELECT count(*), sum(billed_ms) FROM usage_ledger'
 restored=$(docker exec aisr-restore psql -tAU postgres -c "$q")
 docker stop aisr-restore >/dev/null

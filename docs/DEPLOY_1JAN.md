@@ -149,7 +149,7 @@ stat -c %a deploy/.env
 awk -F= '/^[A-Z]/ {print ($2 == "" ? "EMPTY" : "set  "), $1}' deploy/.env
 ```
 You must see: `600`, and `EMPTY` only for `AISR_AZURE_SPEECH_KEY`, `AISR_ANTHROPIC_ADMIN_KEY` and, if you skip it,
-`AISR_DEEPSEEK_API_KEY`. If there is an `AISR_OPENAI_API_KEY` line, `EMPTY` is right there too: leave it empty.
+`AISR_DEEPSEEK_API_KEY`.
 
 **[AI user]** save two values in your password manager now; nobody may be watching the screen:
 ```sh

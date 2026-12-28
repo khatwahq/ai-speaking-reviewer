@@ -24,14 +24,13 @@ Where a command runs: **[Mac]**, **[AI root]** or **[AI user]** (the new server)
 Tick all of A before part 3, and all of B before part 7.
 
 **A. For the AI service**
-- [ ] Pull requests #28 to #34 of this repository are merged. **Without #31 the free Azure tier (F0) does not exist.**
 - [ ] The panel in production is at Control Plane #283 or later. An older one gets an error on every edit of a client's minutes.
 - [ ] You decided to publish the first version (part 3).
 
 **B. For the client's students**
-- [ ] A client platform release **newer than v1.3.1** is on his server: v1.3.1 has no Speaking code at all.
-- [ ] The panel can turn `ai_speaking` on. **Today it refuses for every client** ("Not released yet"), and this needs a
-      change in the client platform and in the panel.
+- [ ] Client platform release **v1.4.0 or later** is on his server: v1.3.1 has no Speaking code at all.
+- [ ] The panel in production has Control Plane #344. Before it, the panel refuses `ai_speaking` for every client ("Not
+      released yet").
 - [ ] Both new designs (student and staff) are on for this client; Speaking needs their screens.
 - [ ] The consent text for recordings is decided (some students are minors).
 - [ ] **You decided about F0.** It gives about 280 minutes a month **for all clients together** and marks one recording
@@ -149,7 +148,8 @@ Leave `POSTGRES_PASSWORD`, `AISR_ADMIN_KEY` and `AISR_KEY_PEPPER` as they are: t
 stat -c %a deploy/.env
 awk -F= '/^[A-Z]/ {print ($2 == "" ? "EMPTY" : "set  "), $1}' deploy/.env
 ```
-You must see: `600`, and `EMPTY` only for `AISR_AZURE_SPEECH_KEY`, `AISR_ANTHROPIC_ADMIN_KEY` and, if you skip it, `AISR_DEEPSEEK_API_KEY`.
+You must see: `600`, and `EMPTY` only for `AISR_AZURE_SPEECH_KEY`, `AISR_ANTHROPIC_ADMIN_KEY` and, if you skip it,
+`AISR_DEEPSEEK_API_KEY`. If there is an `AISR_OPENAI_API_KEY` line, `EMPTY` is right there too: leave it empty.
 
 **[AI user]** save two values in your password manager now; nobody may be watching the screen:
 ```sh

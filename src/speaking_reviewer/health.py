@@ -108,16 +108,34 @@ def start_pause(provider: str, seconds: float) -> None:
         sessions.close()
 
 
+def end_pause(provider: str) -> None:
+    """The provider answered something else than 429 (an error too): it takes calls again. Never raises."""
+    sessions = get_session()
+    try:
+        db = next(sessions)
+        db.execute(
+            update(ProviderHealth)
+            .where(ProviderHealth.provider == provider, ProviderHealth.throttled_since.is_not(None))
+            .values(throttled_since=None, paused_until=None, throttle_alerted_at=None)
+        )
+        db.commit()
+    except Exception as exc:
+        log.warning("health: could not end the pause of %s (%s)", provider, type(exc).__name__)
+    finally:
+        sessions.close()
+
+
 @dataclass(frozen=True)
 class Pause:
-    """How the pipeline asks for and starts a pause; the default knows none."""
+    """How the pipeline asks for, starts and ends a pause; the default knows none."""
 
     seconds: Callable[[str], float] = lambda _: 0
     start: Callable[[str, float], None] = lambda *_: None
+    end: Callable[[str], None] = lambda _: None
 
 
 NO_PAUSE = Pause()
-SHARED_PAUSE = Pause(pause_seconds, start_pause)
+SHARED_PAUSE = Pause(pause_seconds, start_pause, end_pause)
 
 
 def claim_test(db, provider: str) -> bool:

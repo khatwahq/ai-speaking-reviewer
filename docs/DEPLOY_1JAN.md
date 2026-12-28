@@ -21,11 +21,10 @@ This page is for the first start. Reasons and later work (updates, restore test,
 Where a command runs: **[Mac]**, **[AI root]** or **[AI user]** (the new server), **[Panel]** or **[Client]** (those servers, in a root shell).
 
 ## 0. Must be true first
-Tick all of A before part 3, and all of B before part 7.
+Tick all of A before part 4, and all of B before part 7.
 
 **A. For the AI service**
 - [ ] The panel in production is at Control Plane #283 or later. An older one gets an error on every edit of a client's minutes.
-- [ ] You decided to publish the first version (part 3).
 
 **B. For the client's students**
 - [ ] Client platform release **v1.4.0 or later** is on his server: v1.3.1 has no Speaking code at all.

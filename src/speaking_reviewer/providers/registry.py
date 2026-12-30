@@ -5,12 +5,18 @@ from speaking_reviewer.providers.base import Provider, ProviderPermanentError
 from speaking_reviewer.providers.stub import StubProvider
 
 
-def azure_provider(s: Settings, timeout: float = 30.0) -> AzurePronunciationProvider | AzureFreeTier:
+def azure_provider(s: Settings, timeout: float | None = None) -> AzurePronunciationProvider | AzureFreeTier:
     """The tier's provider. A key that the tier needs and does not have stops the worker at startup."""
 
     def build(key: str) -> AzurePronunciationProvider:
         prices = (s.azure_price_per_hour_micro_usd, s.azure_prosody_extra_per_hour_micro_usd)
-        return AzurePronunciationProvider(key, s.azure_speech_region, timeout=timeout, prices=prices)
+        return AzurePronunciationProvider(
+            key,
+            s.azure_speech_region,
+            timeout=timeout or s.azure_timeout_seconds,
+            prices=prices,
+            endpoint=s.azure_speech_endpoint,
+        )
 
     if s.azure_speech_tier == "S0":
         return build(s.azure_speech_key)

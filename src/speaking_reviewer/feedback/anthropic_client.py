@@ -50,6 +50,7 @@ class AnthropicFeedbackClient:
             settings.anthropic_price_output_micro_usd,
             settings.anthropic_price_cache_read_micro_usd,
             settings.anthropic_price_cache_write_micro_usd,
+            timeout=settings.feedback_timeout_seconds,
         )
 
     def ping(self) -> int:

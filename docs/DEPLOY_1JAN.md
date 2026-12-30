@@ -107,6 +107,10 @@ ghcr.io/khatwahq/ai-speaking-reviewer@sha256:25bc526aaced492466be52ebea14bade589
 **The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
 `read:packages`): make it now, keep it in your password manager, use it in part 5.
 
+**What `v1.0.1` does not have.** Its database ends at migration `0017`. These need `0018` to `0022`, so they stay off until
+`v1.2.0` runs on the server, whatever the panel or the client's platform shows: changing settings from the panel, pauses
+and rhythm in the results, teachers' recordings and marks. Everything the launch needs is in `v1.0.1`.
+
 ## 4. Install the files and type the keys
 **[Mac]**
 ```sh

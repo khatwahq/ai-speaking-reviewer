@@ -71,9 +71,23 @@ def _score(name: str, *places: dict):
     return next((p[name] for p in places if _usable(p.get(name))), None)
 
 
+BREAK_CONFIDENCE = 0.75  # Microsoft's suggested threshold for its two pause verdicts
+
+
 def _ms(ticks) -> int | None:
     """Azure counts in units of 100 nanoseconds."""
     return int(ticks) // 10_000 if _usable(ticks) and float(ticks) >= 0 else None
+
+
+def _break(word: dict) -> str | None:
+    try:
+        found = word["Feedback"]["Prosody"]["Break"]
+        for name, verdict in (("UnexpectedBreak", "unexpected"), ("MissingBreak", "missing")):
+            if name in found and _detail(found[name].get("Confidence")) > BREAK_CONFIDENCE:
+                return verdict
+    except (AttributeError, KeyError, TypeError):
+        pass  # no verdict is not a fault: the word keeps its scores
+    return None
 
 
 class AzurePronunciationProvider:
@@ -219,6 +233,7 @@ class AzurePronunciationProvider:
                     phonemes=phonemes,
                     start_ms=_ms(w.get("Offset")),
                     duration_ms=_ms(w.get("Duration")),
+                    heard_break=_break(w) if prosody else None,
                 )
             )
         completeness = _score("CompletenessScore", *places)

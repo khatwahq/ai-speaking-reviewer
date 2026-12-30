@@ -54,6 +54,7 @@ class WordResult:
     phonemes: tuple[PhonemeResult, ...] = ()
     start_ms: int | None = None  # in the clip that was sent; None = the provider did not say
     duration_ms: int | None = None
+    heard_break: str | None = None  # "unexpected" / "missing": the provider's own pause verdict, with prosody only
 
     @property
     def phoneme_errors(self) -> tuple[PhonemeResult, ...]:

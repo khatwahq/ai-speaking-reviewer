@@ -14,7 +14,8 @@ step "Build the image"
 docker build --quiet -t aisr:rehearsal .
 
 step "Settings as the owner types them"
-cp -r deploy "$work/deploy"
+docker run --rm --entrypoint tar aisr:rehearsal -C /app -c deploy | tar -x -C "$work" # as the owner does
+diff -r deploy "$work/deploy" && echo "ok: deploy/ in the image is this one"
 bash "$work/deploy/init-env.sh"
 env="$work/deploy/.env"
 same "$(stat -c %a "$env")" 600
@@ -70,6 +71,11 @@ PY
 chmod -R a+rX "$work/samples"
 aic run --rm --no-deps -T -v "$work/samples:/samples:ro" -e AISR_SMOKE_API_KEY api \
   python -m speaking_reviewer.smoke --url http://api:8000 --wav /samples/tone.wav --text "a short sentence" --locale en-US
+
+step "The first recording test starts in this image"
+code=0
+aic run --rm --no-deps -T api python deploy/first_recording.py >/dev/null 2>&1 || code=$?
+same "$code" 2 # it asks for its two arguments: everything it imports is there
 
 step "Backup, and the backup restores"
 for _ in 1 2; do # the second night copies nothing twice and still may read what the first one wrote

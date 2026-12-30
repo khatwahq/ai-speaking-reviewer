@@ -1,8 +1,15 @@
+import re
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Azure's Speech service and nothing else of azure.com: anyone can register a name under cloudapp.azure.com.
+SPEECH_ADDRESS = (
+    r"https://[a-z0-9-]+\.(?:stt\.speech\.microsoft\.com|api\.cognitive\.microsoft\.com|cognitiveservices\.azure\.com)"
+    r"/[A-Za-z0-9/._-]*"
+)
 
 
 class Settings(BaseSettings):
@@ -17,6 +24,11 @@ class Settings(BaseSettings):
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""
+    # For a fault that must not wait for new code: the whole address of the recognition call, and how long to wait.
+    # At the limits a recording stays under the worker's 120 s healthcheck: 30 (free tier's line) + 40 + 2 x 2 x 12.
+    azure_speech_endpoint: str = ""
+    azure_timeout_seconds: float = Field(default=30, ge=5, le=40)
+    feedback_timeout_seconds: float = Field(default=8, ge=3, le=12)  # each try, whichever provider writes
     # S0 = the paid key only. F0 = the free key only: recordings wait at the guard. auto = free until the guard, then
     # paid. The free resource must be in the same region.
     azure_speech_tier: Literal["S0", "F0", "auto"] = "S0"
@@ -49,6 +61,14 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+
+    @field_validator("azure_speech_endpoint")
+    @classmethod
+    def _microsofts(cls, value: str) -> str:
+        """The key goes to this address, so a typing error must not send it to a stranger."""
+        if value and not re.fullmatch(SPEECH_ADDRESS, value):
+            raise ValueError("must be an https:// address of Azure's Speech service")
+        return value
 
     def feedback_chain(self) -> list[str]:
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not

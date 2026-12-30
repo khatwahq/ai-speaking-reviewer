@@ -21,11 +21,10 @@ This page is for the first start. Reasons and later work (updates, restore test,
 Where a command runs: **[Mac]**, **[AI root]** or **[AI user]** (the new server), **[Panel]** or **[Client]** (those servers, in a root shell).
 
 ## 0. Must be true first
-Tick all of A before part 3, and all of B before part 7.
+Tick all of A before part 4, and all of B before part 7.
 
 **A. For the AI service**
 - [ ] The panel in production is at Control Plane #283 or later. An older one gets an error on every edit of a client's minutes.
-- [ ] You decided to publish the first version (part 3).
 
 **B. For the client's students**
 - [ ] Client platform release **v1.4.0 or later** is on his server: v1.3.1 has no Speaking code at all.
@@ -100,20 +99,16 @@ sshd -T | grep -E '^(passwordauthentication|permitrootlogin) '
 You must see: `passwordauthentication no` and `permitrootlogin without-password`. Test the second window's command once more before you
 close the first. If it fails: `rm /etc/ssh/sshd_config.d/00-keys-only.conf && systemctl reload ssh`.
 
-## 3. Publish the first version
-**[Mac]** in a clone of this repository:
-```sh
-git switch main && git pull --ff-only
-git log -1 --format='%H %s'
-```
-You must see: the commit the Supervisor gave you, with green CI. Then:
-```sh
-git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0
-sleep 15
-gh run watch "$(gh run list -R khatwahq/ai-speaking-reviewer --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" -R khatwahq/ai-speaking-reviewer
-```
-You must see: a green run. Open it on GitHub and copy the line **Image to run**: `ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...`
-This workflow has never run before. If it fails, stop and send its link; do not tag again.
+## 3. The version to run
+**`v1.0.2`.** Its image line, `ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...`, is called `IMAGE_LINE` below: it stands in this
+guide on the repository's `main`, and on the page of the release run.
+
+**The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
+`read:packages`): make it now and keep it in your password manager. The server never needs the repository itself.
+
+**What `v1.0.2` does not have.** Its database ends at migration `0017`. These need `0018` to `0022`, so they stay off until
+`v1.2.0` runs on the server, whatever the panel or the client's platform shows: changing settings from the panel, pauses
+and rhythm in the results, teachers' recordings and marks. Everything the launch needs is in `v1.0.2`.
 
 ## 4. Install the files and type the keys
 **[Mac]**
@@ -123,7 +118,11 @@ ssh ai@SERVER_IP
 **[AI user]**
 ```sh
 cd ~/ai
-curl -fsSL https://github.com/khatwahq/ai-speaking-reviewer/archive/refs/tags/v1.0.0.tar.gz | tar -xz --strip-components=1 --wildcards '*/deploy/*'
+docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin
+```
+Paste the token from part 3, press Enter, then Ctrl-D. You must see: `Login Succeeded`. Then take the files out of the image:
+```sh
+docker run --rm --entrypoint tar IMAGE_LINE -C /app -c deploy | tar -x -C ~/ai
 bash deploy/init-env.sh
 nano deploy/.env
 ```
@@ -132,7 +131,7 @@ nothing else on a line, no spaces and no comments.
 
 | Name | What to type |
 | --- | --- |
-| `AISR_IMAGE` | the "Image to run" from part 3, with `@sha256:...` |
+| `AISR_IMAGE` | the line in part 3 |
 | `AISR_DOMAIN` | `AI_DOMAIN`, without `https://` |
 | `AISR_ADMIN_IPS` | the panel server's public IPv4. **[Panel]** `curl -4 -s https://api.ipify.org; echo` prints it |
 | `AISR_AZURE_SPEECH_TIER` | `F0` (it says `S0`: change it) |
@@ -165,8 +164,7 @@ echo "alias aic='docker compose -f ~/ai/deploy/compose.prod.yml --env-file ~/ai/
 source ~/.bashrc
 aic config --quiet && aic pull
 ```
-You must see: no error. If `pull` answers `denied` or `unauthorized`, the image is private: make a GitHub token that can only
-**read packages**, run `docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin`, paste the token, press Enter and Ctrl-D, and pull again.
+You must see: no error. If `pull` answers `denied` or `unauthorized`, do the `docker login` of part 4 again.
 ```sh
 aic up -d && sleep 60 && aic ps -a
 ```
@@ -228,11 +226,69 @@ Then in the panel, on the AI screens (the clicks are in the panel's own guide, `
 3. The hourly usage history: step 16b of the panel's `deploy/RUNBOOK.md`. On a shared server its commands also need the second
    `-f` file, as above. What is not read before a client's month ends is lost.
 
-**One real recording.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]** (`brew install ffmpeg` once):
+### The first real recording: one command
+No real call was ever made before this. The test makes the same calls as a student's recording, step by step, and says what
+to do when one fails. It charges no client and costs under a cent. It never shows a key.
+
+**[Mac]** makes the recording itself and copies it. The text must be exactly what is said:
 ```sh
-ffmpeg -i RECORDING.m4a -ac 1 -ar 16000 -c:a pcm_s16le en.wav
+say -o en.wav --data-format=LEI16@16000 "She sells fresh bread every morning."
 ssh ai@SERVER_IP 'mkdir -p ~/ai/samples && chmod 755 ~/ai/samples'
 scp en.wav ai@SERVER_IP:ai/samples/en.wav
+```
+**[AI user]** the one command:
+```sh
+chmod 644 ~/ai/samples/en.wav
+aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro api python deploy/first_recording.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
+```
+You must see (the numbers and the Arabic will differ):
+```
+1. Settings: ok (tier F0, region southafricanorth, model claude-haiku-5-5)
+2. Recording: ok (16000 Hz, 1 channel, 1.7 s of speech)
+3. Azure key and region: ok (Azure knows the key in this region)
+4. Azure scores the recording: ok (1.2 s)
+   heard: She sells fresh bread every morning.
+   accuracy 93, fluency 96, completeness 100
+5. Claude writes the feedback: ok (2.1 s)
+   (the Arabic text a student would read)
+
+ALL OK
+```
+Below that stands Azure's raw answer. **Send the whole file `~/ai/first-recording.txt` to the AI session, also when all is
+ok:** it shows for the first time what Azure really answers. There is no key in it.
+
+**When a line says FAILED,** do what it says and run the same command again:
+
+| Step | It says | Meaning | Fix |
+| --- | --- | --- | --- |
+| 1 | empty, or a space or quotation mark | a name in `deploy/.env` is not typed right | `nano ~/ai/deploy/.env`, then `aic up -d` |
+| 2 | Make it again | not 16 kHz mono WAV | the `say` line above, or `ffmpeg` below |
+| 3 | good key, but of region ... | the Speech resource is in another region | `AISR_AZURE_SPEECH_REGION` as it says, then `aic up -d` |
+| 3 | Azure does not know the key | wrong or cut key | copy KEY 1 again |
+| 4 | **this tier does not allow it** | F0 has no pronunciation scoring | the S0 key: part 9. Have it ready before you start |
+| 4 | quota used up, or no more calls | F0's limit | wait a minute, then the S0 key |
+| 4 | needs a fix by us (HTTP 400, or not as we expect) | our request or our reading of the answer is wrong | send the file. This needs new code: about an hour |
+| 4 | no answer, or HTTP 404 | too slow, or another address | "Fixes without new code" |
+| 5 | wrong key, no credit | the Anthropic account | new key, or top up in the Console |
+| 5 | refuses the request, model ... | the model's name | `AISR_ANTHROPIC_MODEL` from the list it prints, then `aic up -d` |
+| 5 | took too long | Claude is slow today | run it again, then "Fixes without new code" |
+
+A failure in step 5 does not stop the launch: students get scores and our fixed text. A failure in steps 1 to 4 does.
+
+**Fixes without new code.** In `deploy/.env`, then `aic up -d`:
+
+| Name | When | Value | From version |
+| --- | --- | --- | --- |
+| `AISR_ANTHROPIC_MODEL` | Anthropic does not know the model | a name step 5 lists. If its price differs, tell the AI session | `v1.0.1` |
+| `AISR_FEEDBACK_PROVIDERS` | Claude does not work at all | `template` (our text only) or `deepseek,template` with its key | `v1.0.1` |
+| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `40` | `v1.0.2` |
+| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `12` | `v1.0.2` |
+| `AISR_AZURE_SPEECH_ENDPOINT` | HTTP 404 in step 4 | the whole address, given by the AI session; Microsoft's only | `v1.0.2` |
+
+**Then a real voice, through the front door.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]**
+(`brew install ffmpeg` once), then copy it as above:
+```sh
+ffmpeg -y -i RECORDING.m4a -ac 1 -ar 16000 -c:a pcm_s16le en.wav
 ```
 **[AI user]** paste the **test client's** key at the hidden prompt, then Enter:
 ```sh
@@ -241,8 +297,8 @@ read -rs AISR_SMOKE_API_KEY; export AISR_SMOKE_API_KEY
 aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro -e AISR_SMOKE_API_KEY api python -m speaking_reviewer.smoke --url https://AI_DOMAIN --wav /samples/en.wav --text "THE SENTENCE YOU READ" --locale en-US
 unset AISR_SMOKE_API_KEY
 ```
-You must see: `"ok": true`, believable scores and an Arabic text that a teacher finds right. Microsoft does not say that
-this kind of scoring works on F0: **this is the proof.** If it fails, stop; the launch then needs an S0 key (part 9).
+You must see: `"ok": true`, believable scores and an Arabic text that a teacher finds right. `tenant_quota_exceeded`: the test
+client has no minutes. `invalid api key` or 401: paste the key again. `timeout: the worker did not finish`: `aic logs --tail 50 worker`.
 Suspend the test client in the panel afterwards.
 
 ## 7. Connect the client's platform

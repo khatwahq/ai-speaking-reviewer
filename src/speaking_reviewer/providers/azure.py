@@ -76,6 +76,7 @@ class AzurePronunciationProvider:
         *,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
+        endpoint: str = "",
     ) -> None:
         if not key or not region:
             raise ProviderPermanentError("azure speech key/region not configured")
@@ -83,12 +84,15 @@ class AzurePronunciationProvider:
         self.region = region
         self.timeout = timeout
         self._transport = transport
+        self.endpoint = endpoint
 
     def __repr__(self) -> str:
         return f"AzurePronunciationProvider(region={self.region!r})"
 
     @property
     def url(self) -> str:
+        if self.endpoint:
+            return self.endpoint
         return f"https://{self.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
 
     def assess(

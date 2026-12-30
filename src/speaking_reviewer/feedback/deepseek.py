@@ -68,6 +68,7 @@ class DeepSeekFeedbackClient:
             settings.deepseek_price_cache_hit_micro_usd,
             settings.deepseek_price_cache_miss_micro_usd,
             settings.deepseek_price_output_micro_usd,
+            timeout=settings.feedback_timeout_seconds,
         )
 
     def ping(self) -> int:

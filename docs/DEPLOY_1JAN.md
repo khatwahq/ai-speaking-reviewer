@@ -21,11 +21,10 @@ This page is for the first start. Reasons and later work (updates, restore test,
 Where a command runs: **[Mac]**, **[AI root]** or **[AI user]** (the new server), **[Panel]** or **[Client]** (those servers, in a root shell).
 
 ## 0. Must be true first
-Tick all of A before part 3, and all of B before part 7.
+Tick all of A before part 4, and all of B before part 7.
 
 **A. For the AI service**
 - [ ] The panel in production is at Control Plane #283 or later. An older one gets an error on every edit of a client's minutes.
-- [ ] You decided to publish the first version (part 3).
 
 **B. For the client's students**
 - [ ] Client platform release **v1.4.0 or later** is on his server: v1.3.1 has no Speaking code at all.
@@ -100,20 +99,16 @@ sshd -T | grep -E '^(passwordauthentication|permitrootlogin) '
 You must see: `passwordauthentication no` and `permitrootlogin without-password`. Test the second window's command once more before you
 close the first. If it fails: `rm /etc/ssh/sshd_config.d/00-keys-only.conf && systemctl reload ssh`.
 
-## 3. Publish the first version
-**[Mac]** in a clone of this repository:
-```sh
-git switch main && git pull --ff-only
-git log -1 --format='%H %s'
-```
-You must see: the commit the Supervisor gave you, with green CI. Then:
-```sh
-git tag -a v1.0.0 -m v1.0.0 && git push origin v1.0.0
-sleep 15
-gh run watch "$(gh run list -R khatwahq/ai-speaking-reviewer --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" -R khatwahq/ai-speaking-reviewer
-```
-You must see: a green run. Open it on GitHub and copy the line **Image to run**: `ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...`
-This workflow has never run before. If it fails, stop and send its link; do not tag again.
+## 3. The version to run
+**`v1.0.2`.** Its image line, `ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...`, is called `IMAGE_LINE` below: it stands in this
+guide on the repository's `main`, and on the page of the release run.
+
+**The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
+`read:packages`): make it now and keep it in your password manager. The server never needs the repository itself.
+
+**What `v1.0.2` does not have.** Its database ends at migration `0017`. These need `0018` to `0022`, so they stay off until
+`v1.2.0` runs on the server, whatever the panel or the client's platform shows: changing settings from the panel, pauses
+and rhythm in the results, teachers' recordings and marks. Everything the launch needs is in `v1.0.2`.
 
 ## 4. Install the files and type the keys
 **[Mac]**
@@ -123,7 +118,11 @@ ssh ai@SERVER_IP
 **[AI user]**
 ```sh
 cd ~/ai
-curl -fsSL https://github.com/khatwahq/ai-speaking-reviewer/archive/refs/tags/v1.0.0.tar.gz | tar -xz --strip-components=1 --wildcards '*/deploy/*'
+docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin
+```
+Paste the token from part 3, press Enter, then Ctrl-D. You must see: `Login Succeeded`. Then take the files out of the image:
+```sh
+docker run --rm --entrypoint tar IMAGE_LINE -C /app -c deploy | tar -x -C ~/ai
 bash deploy/init-env.sh
 nano deploy/.env
 ```
@@ -132,7 +131,7 @@ nothing else on a line, no spaces and no comments.
 
 | Name | What to type |
 | --- | --- |
-| `AISR_IMAGE` | the "Image to run" from part 3, with `@sha256:...` |
+| `AISR_IMAGE` | the line in part 3 |
 | `AISR_DOMAIN` | `AI_DOMAIN`, without `https://` |
 | `AISR_ADMIN_IPS` | the panel server's public IPv4. **[Panel]** `curl -4 -s https://api.ipify.org; echo` prints it |
 | `AISR_AZURE_SPEECH_TIER` | `F0` (it says `S0`: change it) |
@@ -165,8 +164,7 @@ echo "alias aic='docker compose -f ~/ai/deploy/compose.prod.yml --env-file ~/ai/
 source ~/.bashrc
 aic config --quiet && aic pull
 ```
-You must see: no error. If `pull` answers `denied` or `unauthorized`, the image is private: make a GitHub token that can only
-**read packages**, run `docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin`, paste the token, press Enter and Ctrl-D, and pull again.
+You must see: no error. If `pull` answers `denied` or `unauthorized`, do the `docker login` of part 4 again.
 ```sh
 aic up -d && sleep 60 && aic ps -a
 ```
@@ -238,13 +236,10 @@ say -o en.wav --data-format=LEI16@16000 "She sells fresh bread every morning."
 ssh ai@SERVER_IP 'mkdir -p ~/ai/samples && chmod 755 ~/ai/samples'
 scp en.wav ai@SERVER_IP:ai/samples/en.wav
 ```
-**[AI user]** once, get the test; then the one command:
+**[AI user]** the one command:
 ```sh
-curl -fsSL https://raw.githubusercontent.com/khatwahq/ai-speaking-reviewer/main/deploy/first_recording.py -o ~/ai/deploy/first_recording.py
-chmod 644 ~/ai/samples/en.wav ~/ai/deploy/first_recording.py
-```
-```sh
-aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro -v ~/ai/deploy/first_recording.py:/first.py:ro api python /first.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
+chmod 644 ~/ai/samples/en.wav
+aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro api python deploy/first_recording.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
 ```
 You must see (the numbers and the Arabic will differ):
 ```

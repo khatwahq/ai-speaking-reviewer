@@ -131,6 +131,8 @@ class AssessmentPipeline:
                 reference_text=job.reference_text,
                 target_language=language_name(job.language),
                 word_errors=[e for e, _ in errors],
+                max_characters=settings.feedback_max_characters,
+                explained_words=settings.feedback_explained_words,
             ),
             self.feedback_client,
             self.observe,

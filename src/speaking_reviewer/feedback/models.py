@@ -22,6 +22,8 @@ class FeedbackInput:
     reference_text: str
     word_errors: list[WordError] = field(default_factory=list)
     phoneme_errors: list[str] = field(default_factory=list)
+    max_characters: int = 480  # of the text the student reads
+    explained_words: int = 10  # this many wrong words are sent to the AI and get its note
     target_language: str = "English"  # the language being assessed; the feedback itself is always Arabic
 
 

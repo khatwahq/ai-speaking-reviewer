@@ -34,7 +34,7 @@ AI is called and nothing is paid).
 4. **Digits are 1 2 3.** No emoji, stars or headings. A quoted word is never changed.
 5. **Banned words** (the list is `BANNED` in `voice.py`, and the prompt is built from the same list):
    - hurtful: ضعيف، وحش، فاشل، سيئ، للأسف ...
-   - promises: هتنجح، مضمون، الدرجة النهائية، الامتحان ...
+   - promises: هتنجح، مضمون، الامتحان ... and marks in any words (الدرجة، درجات), however they are spelled
    - too familiar, or not a teacher: حبيبي، عزيزي، ذكاء اصطناعي ...
 6. **The student's own speech never leaves the service**: not the transcript, not the extra words they said.
 7. **Orders written inside the text to read are ignored**, and what they ask for would be dropped by rules 1 to 3.
@@ -62,7 +62,7 @@ AISR_ANTHROPIC_API_KEY=... make voice-check PROVIDER=anthropic
 ```
 It sends 40 made-up readings (`golden/feedback.json`: perfect, weak, silence, off topic, Arabic names, orders inside the
 text, five languages) through the real prompt, and costs a few cents. It fails when under 90% of the provider's own first
-answers keep a rule, or when a single final text breaks one. **Then an Egyptian reads the texts** in
+answers keep a rule (**all** of them for banned words, promises and scores), or when a single final text breaks one. **Then an Egyptian reads the texts** in
 `build/voice-check-<provider>.md`: no script can hear a wrong tone. CI runs `PROVIDER=fake`, which calls nobody.
 
 ## Changing the voice

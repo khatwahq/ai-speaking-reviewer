@@ -9,10 +9,10 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from speaking_reviewer import health, jobs, ledger, runtime, uncharged, worker
+from speaking_reviewer import health, jobs, ledger, runtime, uncharged, word_times, worker
 from speaking_reviewer.models import Assessment, AssessmentStatus, Reference, Tenant, UnchargedSpend, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.providers import (
@@ -492,3 +492,60 @@ def test_the_recording_is_kept(client, tenant, db):
     run(db, azure())
     row = db.scalars(select(Reference)).one()
     assert get_storage().read(row.audio_path) == SPEECH and row.audio_path.startswith(tenant["id"])
+
+
+def failed(client, tenant, db, ref, error="does_not_match", minutes_ago=1.0):
+    assert send(client, tenant, ref=ref).status_code == 202
+    ended = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    db.execute(
+        update(Reference)
+        .where(Reference.reference_id == ref)
+        .values(status=AssessmentStatus.FAILED, error=error, completed_at=ended)
+    )
+    db.commit()
+
+
+def refused(client, tenant):
+    """The seconds to wait."""
+    r = send(client, tenant, ref="q-next")
+    assert (r.status_code, r.json()["detail"]) == (429, "too_many_references")
+    return int(r.headers["Retry-After"])
+
+
+def test_ten_useless_recordings_an_hour_then_a_pause_for_this_client_only(client, tenant, db):
+    failed(client, tenant, db, "azure", error="azure returned HTTP 400")  # not the teacher's fault
+    failed(client, tenant, db, "old", minutes_ago=61)
+    for n in range(10):
+        error = ("no_speech", "does_not_match", word_times.NONE_PLACED)[n % 3]
+        failed(client, tenant, db, f"q-{n}", error, minutes_ago=50 - n)
+    assert 595 <= refused(client, tenant) <= 600  # until the oldest is an hour old
+    assert send(client, tenant, ref="q-0").json()["error"] == "no_speech"  # an answer already given stays readable
+    assert test_assessments.submit(client, tenant).status_code == 202  # students are not touched
+
+    made = client.post("/admin/tenants", json={"slug": "beta", "name": "Beta", "pool_minutes": 9}, headers=ADMIN).json()
+    key = client.post(f"/admin/tenants/{made['id']}/keys", json={"label": "x"}, headers=ADMIN).json()["key"]
+    assert send(client, {"headers": {"X-Api-Key": key}}).status_code == 202
+
+
+def test_a_burst_does_not_pass_before_the_first_failure(client, tenant, db):
+    codes, start = [], threading.Barrier(15)
+
+    def one(n):
+        start.wait()
+        codes.append(send(client, tenant, ref=f"b-{n}").status_code)
+
+    threads = [threading.Thread(target=one, args=(n,)) for n in range(15)]
+    [t.start() for t in threads]
+    [t.join(30) for t in threads]
+    assert sorted(codes) == [202] * 10 + [429] * 5
+    assert refused(client, tenant) == 60  # nothing has failed yet: some must be finished first
+    run(db, azure())  # one is good: its place is free again
+    assert send(client, tenant, ref="b-more").status_code == 202
+
+
+def test_open_and_failed_ones_share_the_ten_places(client, tenant, db):
+    for n in range(6):
+        failed(client, tenant, db, f"f-{n}", minutes_ago=30 - n)
+    for n in range(4):
+        assert send(client, tenant, ref=f"o-{n}").status_code == 202
+    assert 1795 <= refused(client, tenant) <= 1800

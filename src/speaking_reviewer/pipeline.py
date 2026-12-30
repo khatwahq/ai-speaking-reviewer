@@ -30,7 +30,7 @@ from speaking_reviewer.providers import (
 )
 from speaking_reviewer.providers.audio import AudioError, cut_from_start_ms
 from speaking_reviewer.storage import AudioStorage
-from speaking_reviewer.word_times import number, place, same_text
+from speaking_reviewer.word_times import NONE_PLACED, number, place, same_text
 
 ERROR_TYPES = {"mispronunciation", "omission", "insertion"}
 
@@ -155,7 +155,7 @@ class AssessmentPipeline:
         if not same_text(result.words):
             error = "does_not_match"
         elif all(w["start_ms"] is None for w in words):
-            error = "no word of the text could be given a time"
+            error = NONE_PLACED
         if error:
             self.lost(_paid_name(result.provider), "failed_call", result.raw_cost_micro_usd)
             raise jobs.PipelinePermanent(error)

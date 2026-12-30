@@ -153,7 +153,9 @@ assessment; `en-US` when left out).
 The same `reference_id` with the same text, locale and file returns the same object and charges nothing. With another
 text, locale or file it is 409: a new recording or a changed text needs a new `reference_id`.
 
-429 `detail`: `tenant_quota_exceeded`. The seconds of speech come from the tenant pool and from no student; while it is
+429 `detail`: `tenant_quota_exceeded`, or `too_many_references`: 10 of your recordings are being
+worked on or failed within the last hour for what is in them (nobody is charged for those, so they are limited). `Retry-After`
+says how many seconds to wait. The seconds of speech come from the tenant pool and from no student; while it is
 processed it holds 30 s of the pool, like an attempt. A failed recording is never charged.
 
 <!-- answer: POST /v1/references 202 -->
@@ -200,7 +202,8 @@ The same object, here when it is done:
   be told apart with certainty: hide its play button.
 - `duration_ms` and the times are in the file you sent, the silence at its start included.
 - `error` of a `failed` one: `no_speech`; `does_not_match` (fewer than half of the text was heard: probably another
-  sentence); `not_available` (given up: send it again with a new `reference_id`).
+  sentence); `not_available` (given up). **Every failed recording needs a new `reference_id`**, also when the same file is sent
+  again: the old one keeps its answer.
 
 ## Quotas
 The service is the source of truth. A cycle starts on the tenant's own day (1 to 31; a month without that day starts on

@@ -13,6 +13,9 @@ from speaking_reviewer.providers import WordResult
 Spans = dict[int, tuple[int, int]]  # our word -> the provider's words [from, to) that make it up
 
 
+NONE_PLACED = "no word of the text could be given a time"  # stored as the reason; the client sees not_available
+
+
 def split(text: str) -> list[str]:
     """The numbered words: the pieces between white space that have a letter or a digit."""
     return [piece for piece in text.split() if any(c.isalnum() for c in piece)]

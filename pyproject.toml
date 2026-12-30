@@ -25,6 +25,7 @@ extend-immutable-calls = ["fastapi.Depends", "fastapi.Header", "fastapi.Path"]
 "tests/**" = ["S101", "S105", "S106"]
 "tests/feedback/**" = ["RUF001"]
 "scripts/voice_check.py" = ["RUF001"]
+"src/speaking_reviewer/rhythm.py" = ["RUF001"]  # typographic quotes and dashes are what it looks for
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -6,7 +6,7 @@ transcript for the tenant; feedback.deepseek never sends it out.
 
 from datetime import timedelta
 
-from speaking_reviewer import jobs, ledger, uncharged
+from speaking_reviewer import jobs, ledger, rhythm, uncharged
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
 from speaking_reviewer.feedback.voice import VERSION
@@ -132,6 +132,7 @@ class AssessmentPipeline:
                 "evaluation": feedback.text,
                 "voice": {"version": VERSION, "source": feedback.source},  # kept with the result, not in the API
                 "transcript": result.transcript,
+                **(rhythm.assess(job.reference_text, result.words) or {}),
                 "billed_ms": result.audio_ms,
             },
             billed_ms=result.audio_ms,

@@ -47,6 +47,14 @@ class WordErrorOut(BaseModel):
     explanation: str | None = None
 
 
+class RhythmOut(BaseModel):
+    index: int  # the word, as in word_errors
+    mark: Literal["short_pause", "end"] | None  # the pause the text expects after it
+    status: Literal["matched", "missed", "unexpected"] | None  # null: cannot say
+    pause_ms: int | None
+    azure_break: Literal["unexpected", "missing"] | None  # Azure's own verdict, only with prosody
+
+
 class AssessmentOut(BaseModel):
     id: uuid.UUID
     attempt_id: str
@@ -59,6 +67,10 @@ class AssessmentOut(BaseModel):
     transcript: str | None = None  # for the tenant only
     billed_seconds: float | None = None
     error: str = ""
+    # Additive, null on older results and when nothing can be said about the pauses (rhythm.py).
+    rhythm_version: int | None = None
+    rhythm_score: int | None = None
+    rhythm: list[RhythmOut] | None = None
 
 
 def _out(a: Assessment) -> AssessmentOut:

@@ -57,7 +57,14 @@ There is no `result` wrapper. `POST /v1/assessments` answers with the same objec
   "evaluation": "أحسنت! راجع نطق كلمة «fox» وكرّرها بصوت عالي.",
   "transcript": "The red fax.",
   "billed_seconds": 1.4,
-  "error": ""
+  "error": "",
+  "rhythm_version": 1,
+  "rhythm_score": 50,
+  "rhythm": [
+    {"index": 0, "mark": null, "status": "matched", "pause_ms": 30, "azure_break": null},
+    {"index": 1, "mark": null, "status": "unexpected", "pause_ms": 620, "azure_break": null},
+    {"index": 2, "mark": "end", "status": null, "pause_ms": null, "azure_break": null}
+  ]
 }
 ```
 
@@ -75,7 +82,10 @@ Before that (here just submitted):
   "evaluation": null,
   "transcript": null,
   "billed_seconds": null,
-  "error": ""
+  "error": "",
+  "rhythm_version": null,
+  "rhythm_score": null,
+  "rhythm": null
 }
 ```
 
@@ -93,6 +103,9 @@ Before that (here just submitted):
 | `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
 | `evaluation` | short Egyptian-Arabic text for the student, at most 480 characters, the same voice whichever AI wrote it ([KHATWA_VOICE.md](KHATWA_VOICE.md)) |
 | `transcript` | what was heard; returned to you only, never sent to the text model |
+| `rhythm_version` | `1` when `rhythm` is given, else `null` |
+| `rhythm` | the student's pauses, one item per word of the text, numbered as in `word_errors`: `{index, mark, status, pause_ms, azure_break}`. `mark` is the pause the punctuation expects after the word (`short_pause` after `, ; :` or a dash, `end` after `. ! ?`, else `null`). `status`: `matched` = as expected; `missed` = expected, but under 200 ms; `unexpected` = 400 ms or more where none was expected; `null` = cannot say (the last word, a word beside it not read, or something said in between). `pause_ms` is the silence after the word. `azure_break` (`unexpected`, `missing`) is Azure's own verdict and only there with prosody. The whole list is `null` when the words could not be matched to the text, and on older results. **The limits are a first guess: do not show a student a mistake from them before real recordings have confirmed them** |
+| `rhythm_score` | 0 to 100: the share of judged places that are `matched`, or `null`. It changes no other score |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |
 
 ### `GET /v1/assessments/{id}/audio`

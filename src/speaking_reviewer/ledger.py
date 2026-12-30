@@ -1,8 +1,9 @@
 """Quota checks and the idempotent usage ledger.
 
-Rules: one charge per assessed attempt (idempotency key); a provider failure never reaches `charge`, and a retry of
-the same attempt reuses its key, so nothing is charged twice. Limits are hard for NEW attempts (`check`, preflight);
-`charge` of an already-assessed attempt always records, flagging `over_limit` when it crosses a limit.
+Rules: one charge per assessed attempt (idempotency key), a teacher's recording included; a provider failure never
+reaches `charge`, and a retry of the same attempt reuses its key, so nothing is charged twice. Limits are hard for NEW
+attempts (`check`, preflight); `charge` of an already-assessed attempt always records, flagging `over_limit` when it
+crosses a limit.
 """
 
 import uuid
@@ -20,6 +21,7 @@ from speaking_reviewer.models import (
     ExtraRequest,
     ExtraStatus,
     MinuteGrant,
+    Reference,
     StudentExtra,
     StudentLimit,
     Tenant,
@@ -160,19 +162,25 @@ def student_standings(
     return whole, students
 
 
-def reserved(db: Session, tenant_id: uuid.UUID, student_ref: str) -> tuple[int, int]:
-    """Milliseconds held by queued/processing attempts: (whole tenant, this student)."""
+def reserved(db: Session, tenant_id: uuid.UUID, student_ref: str | None) -> tuple[int, int]:
+    """Milliseconds held by queued/processing recordings: (whole tenant, this student)."""
+    open_jobs = (AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING)
     total, student = db.execute(
         select(func.count(), func.count().filter(Assessment.student_ref == student_ref)).where(
             Assessment.tenant_id == tenant_id,
-            Assessment.status.in_((AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING)),
+            Assessment.status.in_(open_jobs),
         )
     ).one()
+    total += db.scalar(select(func.count()).where(Reference.tenant_id == tenant_id, Reference.status.in_(open_jobs)))
     return total * RESERVED_MS_PER_JOB, student * RESERVED_MS_PER_JOB
 
 
-def check(db: Session, tenant: Tenant, student_ref: str, requested_ms: int, today: date | None = None) -> Standing:
+def check(
+    db: Session, tenant: Tenant, student_ref: str | None, requested_ms: int, today: date | None = None
+) -> Standing:
     """Raise if the attempt would not fit. Used before the provider call (preflight) only.
+
+    `student_ref` None: a teacher's recording, for which only the tenant's pool counts.
 
     In-flight attempts count as used, so a burst cannot all pass. The caller must hold the tenant row lock until the new
     job is committed, or concurrent submissions do not see each other.
@@ -203,12 +211,14 @@ class Measurements:
     speech_cost_micro_usd: int | None = None  # None = not split
     feedback_cost_micro_usd: int | None = None
     prosody_used: bool = False
+    feedback_model: str | None = None
+    settings_version: int | None = None
 
 
 def charge(
     db: Session,
     tenant_id: uuid.UUID,
-    student_ref: str,
+    student_ref: str | None,
     idempotency_key: str,
     billed_ms: int,
     measurements: Measurements | None = None,
@@ -216,6 +226,8 @@ def charge(
     commit: bool = True,
 ) -> tuple[UsageEntry, bool]:
     """Record the charge for one assessed attempt. Returns (entry, created); created=False on a repeat key.
+
+    `student_ref` None: a teacher's recording, charged to the tenant's pool only.
 
     Locks the tenant row, so concurrent charges for one tenant are serialised and the hard limit cannot be overrun.
     With commit=False the entry is only flushed: the caller commits it with its own writes (keeping the lock).
@@ -241,6 +253,7 @@ def charge(
     m = measurements or Measurements()
     entry = UsageEntry(
         tenant_id=tenant_id,
+        kind="attempt" if student_ref is not None else "reference",
         student_ref=student_ref,
         idempotency_key=idempotency_key,
         cycle_start=st.cycle_start,
@@ -260,6 +273,8 @@ def charge(
         speech_cost_micro_usd=m.speech_cost_micro_usd,
         feedback_cost_micro_usd=m.feedback_cost_micro_usd,
         prosody_used=m.prosody_used,
+        feedback_model=m.feedback_model,
+        settings_version=m.settings_version,
     )
     db.add(entry)
     if not commit:  # the tenant lock rules out a concurrent writer of this key

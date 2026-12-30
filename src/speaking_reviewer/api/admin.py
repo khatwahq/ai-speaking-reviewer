@@ -154,7 +154,7 @@ def tenant_usage(tenant_id: uuid.UUID, db: Session = Depends(get_session)):
     start = ledger.standing(db, tenant).cycle_start
     row = db.execute(
         select(
-            func.count(UsageEntry.id),
+            func.count(UsageEntry.id).filter(UsageEntry.kind == "attempt"),  # the sums count references too
             func.coalesce(func.sum(UsageEntry.billed_ms), 0),
             func.coalesce(func.sum(UsageEntry.deepseek_tokens_cached), 0),
             func.coalesce(func.sum(UsageEntry.deepseek_tokens_uncached), 0),

@@ -46,7 +46,7 @@ def test_worker_touches_its_heartbeat_file(monkeypatch, tmp_path):
     worker.run(lambda job: None, stop)
     assert not beat.exists()
     stop = threading.Event()
-    monkeypatch.setattr(worker.jobs, "run_once", lambda db, pipeline: (stop.set(), False)[1])
+    monkeypatch.setattr(worker.jobs, "run_once", lambda db, pipeline, limit: (stop.set(), False)[1])
     worker.run(lambda job: None, stop)
     assert beat.exists()
     get_settings.cache_clear()

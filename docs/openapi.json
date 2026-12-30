@@ -388,6 +388,48 @@
         ]
       }
     },
+    "/v1/rhythm/check": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "Check Rhythm",
+        "description": "For the teacher's editor, before saving. Calls nobody, costs nothing, stores nothing.",
+        "operationId": "check_rhythm_v1_rhythm_check_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RhythmCheckIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RhythmCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/assessments/{assessment_id}/audio": {
       "get": {
         "tags": [
@@ -422,6 +464,93 @@
               "type": "string",
               "format": "uuid",
               "title": "Assessment Id"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/references": {
+      "post": {
+        "tags": [
+          "references"
+        ],
+        "summary": "Submit Reference",
+        "operationId": "submit_reference_v1_references_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_submit_reference_v1_references_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "reference_id was already used with another text, locale or recording"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/references/{id}": {
+      "get": {
+        "tags": [
+          "references"
+        ],
+        "summary": "Get Reference",
+        "operationId": "get_reference_v1_references__id__get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReferenceOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Id"
             }
           }
         ]
@@ -680,6 +809,69 @@
             "type": "string",
             "title": "Error",
             "default": ""
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
+          "rhythm_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm Version"
+          },
+          "rhythm_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm Score"
+          },
+          "rhythm": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RhythmOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm"
+          },
+          "rhythm_error": {
+            "type": "string",
+            "title": "Rhythm Error",
+            "default": ""
+          },
+          "fluency_without_rhythm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fluency Without Rhythm"
           }
         },
         "type": "object",
@@ -690,6 +882,48 @@
           "locale"
         ],
         "title": "AssessmentOut"
+      },
+      "Body_submit_reference_v1_references_post": {
+        "properties": {
+          "audio": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "Audio"
+          },
+          "reference_id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_.:-]+$",
+            "title": "Reference Id"
+          },
+          "reference_text": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reference Text"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          }
+        },
+        "type": "object",
+        "required": [
+          "audio",
+          "reference_id",
+          "reference_text"
+        ],
+        "title": "Body_submit_reference_v1_references_post"
       },
       "Body_submit_v1_assessments_post": {
         "properties": {
@@ -749,6 +983,17 @@
             "maxLength": 4000,
             "title": "Criteria",
             "default": "{}"
+          },
+          "rhythm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm"
           }
         },
         "type": "object",
@@ -1039,6 +1284,220 @@
         ],
         "title": "PacksOut"
       },
+      "ReferenceOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "reference_id": {
+            "type": "string",
+            "title": "Reference Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "done",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "words": {
+            "items": {
+              "$ref": "#/components/schemas/WordTime"
+            },
+            "type": "array",
+            "title": "Words"
+          },
+          "error": {
+            "type": "string",
+            "enum": [
+              "",
+              "no_speech",
+              "does_not_match",
+              "not_available"
+            ],
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "reference_id",
+          "status",
+          "locale",
+          "duration_ms",
+          "words"
+        ],
+        "title": "ReferenceOut"
+      },
+      "RhythmCheckIn": {
+        "properties": {
+          "reference_text": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reference Text"
+          },
+          "rhythm": {
+            "title": "Rhythm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_text",
+          "rhythm"
+        ],
+        "title": "RhythmCheckIn"
+      },
+      "RhythmCheckOut": {
+        "properties": {
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Words"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/RhythmProblem"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "words",
+          "errors"
+        ],
+        "title": "RhythmCheckOut"
+      },
+      "RhythmOut": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "short_pause",
+                  "long_pause",
+                  "link",
+                  "end"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "matched",
+                  "missed",
+                  "unexpected"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "pause_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Ms"
+          },
+          "azure_break": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unexpected",
+                  "missing"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Azure Break"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "mark",
+          "status",
+          "pause_ms",
+          "azure_break"
+        ],
+        "title": "RhythmOut"
+      },
+      "RhythmProblem": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "no_such_word",
+              "repeated",
+              "unknown_mark",
+              "only_end_here",
+              "empty_note",
+              "too_long",
+              "syllables_do_not_match",
+              "no_such_syllable",
+              "wrong_type",
+              "too_big"
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "code"
+        ],
+        "title": "RhythmProblem"
+      },
       "Scores": {
         "properties": {
           "accuracy": {
@@ -1320,6 +1779,18 @@
               }
             ],
             "title": "Explanation"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "type": "object",
@@ -1329,6 +1800,48 @@
           "index"
         ],
         "title": "WordErrorOut"
+      },
+      "WordTime": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "word": {
+            "type": "string",
+            "title": "Word"
+          },
+          "start_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Ms"
+          },
+          "end_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Ms"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "word",
+          "start_ms",
+          "end_ms"
+        ],
+        "title": "WordTime"
       }
     },
     "securitySchemes": {

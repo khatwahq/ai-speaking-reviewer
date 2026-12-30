@@ -11,12 +11,11 @@ from dataclasses import dataclass, field
 
 from .models import FeedbackInput, WordError
 
-VERSION = "khatwa-1"  # stored with every result; tests/feedback/test_voice.py fails when the voice changes without it
+VERSION = "khatwa-2"  # stored with every result; tests/feedback/test_voice.py fails when the voice changes without it
 
 SUMMARY_MAX, STRENGTH_MAX, FIX_MAX, NOTE_MAX = 140, 90, 120, 90  # characters
 MAX_STRENGTHS = MAX_FIXES = 2
-TEXT_MAX = 480  # the whole text; one strength and one fix always fit
-MAX_EXPLAINED = 10  # more wrong words than this are covered by the text only
+TEXT_MAX = 480  # the whole text at most, whatever the settings say; from 420 up one strength and one fix always fit
 
 UNHEARD, EXCELLENT, GOOD, CHOPPY, INCOMPLETE, WEAK = "unheard", "excellent", "good", "choppy", "incomplete", "weak"
 
@@ -47,8 +46,14 @@ BANNED = (
 )  # fmt: skip
 
 _MARKS = re.compile("[\u064b-\u0652\u0670\u0640]")
-_BANNED = re.compile(r"(?<!\w)(?:[وف]?(?:[بل]|ال|بال|لل)?)(?:" + "|".join(BANNED) + r")[ةا]?(?!\w)")
-_SCORE = re.compile(r"\d\s*(?:%|/\s*\d)|\d+\s*(?:من|على)\s*\d+|(?<!\w)درجت(?:ك|ه)(?!\w)")
+_SAME = str.maketrans("أإآةى", "اااهي")  # people write هتجيب الدرجه and الدرجة: the lists below match both
+_BEFORE, _AFTER = r"(?<!\w)[وف]?(?:[بل]|ال|بال|لل)?", r"(?:[ها]|ي|ين|وا)?(?!\w)"
+_BANNED = re.compile(
+    f"{_BEFORE}(?:{'|'.join(BANNED).translate(_SAME)}){_AFTER}"
+    # Marks in any words ("هتاخد أعلى درجة") and success as a promise. "قريت بنجاح" and "نجحت تنطقها" are facts: fine.
+    rf"|{_BEFORE}درج(?:ه|ات|ت)\w*|(?<!\w)[وف]?ه?تنجح\w*|(?<!\w)[وف]?النجاح(?!\w)|{_BEFORE}امتحان\w*"
+)
+_SCORE = re.compile(r"\d\s*(?:%|/\s*\d)|\d+\s*(?:من|على)\s*\d+|(?<!\w)درجت(?:ك|ه)(?!\w)|(?:في\s+ال|بال)مي[ةه]")
 _FUTURE = re.compile(r"(?<!\w)(?:و|ف)?(?:هت|توصل|تبقى|عشان ت)")
 _PRAISE = re.compile(
     r"(?<!\w)(?:و|ال)?(?:ممتاز|رائع|هايل|مثالي|عظيم|مذهل|روعة|برافو)ة?(?!\w)"
@@ -87,7 +92,9 @@ def level(data: FeedbackInput) -> str:
 
 def sent_errors(data: FeedbackInput) -> list[tuple[int, WordError]]:
     """The (id, error) pairs a provider may talk about. Inserted words are the student's own speech: never sent."""
-    return [(i, e) for i, e in enumerate(data.word_errors) if e.error_type not in ("insertion", "none")][:MAX_EXPLAINED]
+    return [(i, e) for i, e in enumerate(data.word_errors) if e.error_type not in ("insertion", "none")][
+        : data.explained_words
+    ]
 
 
 def is_mostly_arabic(text: str) -> bool:
@@ -132,7 +139,7 @@ def problems(sentence: str, data: FeedbackInput, *, judges: bool = False) -> set
     plain = _MARKS.sub("", sentence)
     known = {_norm(e.word) for _, e in sent_errors(data)}
     found = set()
-    if _BANNED.search(plain):
+    if _BANNED.search(_QUOTED.sub(" ", plain).translate(_SAME)):  # a quoted word is checked below: "other word"
         found.add("banned")
     if _SCORE.search(plain):
         found.add("score")
@@ -222,6 +229,6 @@ def compose(reply: Reply, data: FeedbackInput) -> str:
     strengths, fixes = list(reply.strengths), list(reply.fixes)
     while True:
         text = " ".join([greeting, reply.summary, *strengths, *fixes, closing])
-        if len(text) <= TEXT_MAX or (len(strengths) <= 1 and len(fixes) <= 1):
+        if len(text) <= min(data.max_characters, TEXT_MAX) or (len(strengths) <= 1 and len(fixes) <= 1):
             return text
         (strengths if len(strengths) > 1 else fixes).pop()

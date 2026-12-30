@@ -96,10 +96,8 @@ def _build_wav(pcm: bytes, rate: int, channels: int) -> bytes:
     return header + pcm
 
 
-def trim_silence(wav: bytes) -> tuple[bytes, int]:
-    """Trim leading/trailing silence (RMS windows), keeping ~150 ms padding. Returns (wav, duration_ms)."""
-    info = decode_header(wav)
-    samples = _samples(wav, info)
+def _speech_span(info: WavInfo, samples: array.array) -> tuple[int, int]:
+    """The first and last frame that trim_silence keeps."""
     ch = info.channels
     win = max(1, info.sample_rate * WINDOW_MS // 1000)  # frames per window
     n = info.n_frames
@@ -120,8 +118,21 @@ def trim_silence(wav: bytes) -> tuple[bytes, int]:
     if first is None:
         raise AudioError("no speech detected (clip is silent)")
     pad = info.sample_rate * PAD_MS // 1000
-    lo = max(0, first - pad)
-    hi = min(n, last + pad)
+    return max(0, first - pad), min(n, last + pad)
+
+
+def cut_from_start_ms(wav: bytes) -> int:
+    """How much trim_silence cuts from the start: add it to a time in the trimmed clip for the time in `wav`."""
+    info = decode_header(wav)
+    return round(_speech_span(info, _samples(wav, info))[0] * 1000 / info.sample_rate)
+
+
+def trim_silence(wav: bytes) -> tuple[bytes, int]:
+    """Trim leading/trailing silence (RMS windows), keeping ~150 ms padding. Returns (wav, duration_ms)."""
+    info = decode_header(wav)
+    samples = _samples(wav, info)
+    ch = info.channels
+    lo, hi = _speech_span(info, samples)
     pcm = samples[lo * ch : hi * ch]
     if sys.byteorder == "big":
         pcm = array.array("h", pcm)

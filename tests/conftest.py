@@ -14,6 +14,7 @@ os.environ["AISR_DATABASE_URL"] = TEST_DB
 os.environ["AISR_ADMIN_KEY"] = "test-admin-key"
 os.environ["AISR_KEY_PEPPER"] = "test-pepper"
 
+from speaking_reviewer import runtime  # noqa: E402
 from speaking_reviewer.config import get_settings  # noqa: E402
 from speaking_reviewer.db import get_session, reset_engine  # noqa: E402
 from speaking_reviewer.main import app  # noqa: E402
@@ -26,6 +27,7 @@ APPEND_ONLY = (
     "uncharged_spend",
     "azure_free_usage",
     "provider_cost_reports",
+    "setting_versions",
 )
 
 
@@ -44,6 +46,7 @@ def _schema():
 @pytest.fixture(autouse=True)
 def _clean():
     yield
+    runtime.forget()
     engine = create_engine(TEST_DB)
     with engine.begin() as c:
         # The ledger and the history refuse TRUNCATE; only this cleanup switches that off, inside its own transaction.
@@ -51,8 +54,9 @@ def _clean():
             c.execute(text(f"ALTER TABLE {table} DISABLE TRIGGER append_only"))
         c.execute(
             text(
-                "TRUNCATE provider_readings, provider_cost_reports, azure_free_usage, "
+                "TRUNCATE setting_versions, provider_readings, provider_cost_reports, azure_free_usage, "
                 "uncharged_spend, provider_balances, provider_health, assessments, "
+                "pronunciation_references, "
                 "usage_ledger, extra_requests, student_limits, api_keys, tenants RESTART IDENTITY CASCADE"
             )
         )

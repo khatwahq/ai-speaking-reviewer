@@ -691,6 +691,42 @@
               }
             ],
             "title": "Notice"
+          },
+          "rhythm_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm Version"
+          },
+          "rhythm_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm Score"
+          },
+          "rhythm": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RhythmOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm"
           }
         },
         "type": "object",
@@ -1049,6 +1085,80 @@
           "packs"
         ],
         "title": "PacksOut"
+      },
+      "RhythmOut": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "short_pause",
+                  "end"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mark"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "matched",
+                  "missed",
+                  "unexpected"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "pause_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Ms"
+          },
+          "azure_break": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unexpected",
+                  "missing"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Azure Break"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "mark",
+          "status",
+          "pause_ms",
+          "azure_break"
+        ],
+        "title": "RhythmOut"
       },
       "Scores": {
         "properties": {

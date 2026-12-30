@@ -228,11 +228,72 @@ Then in the panel, on the AI screens (the clicks are in the panel's own guide, `
 3. The hourly usage history: step 16b of the panel's `deploy/RUNBOOK.md`. On a shared server its commands also need the second
    `-f` file, as above. What is not read before a client's month ends is lost.
 
-**One real recording.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]** (`brew install ffmpeg` once):
+### The first real recording: one command
+No real call was ever made before this. The test makes the same calls as a student's recording, step by step, and says what
+to do when one fails. It charges no client and costs under a cent. It never shows a key.
+
+**[Mac]** makes the recording itself and copies it. The text must be exactly what is said:
 ```sh
-ffmpeg -i RECORDING.m4a -ac 1 -ar 16000 -c:a pcm_s16le en.wav
+say -o en.wav --data-format=LEI16@16000 "She sells fresh bread every morning."
 ssh ai@SERVER_IP 'mkdir -p ~/ai/samples && chmod 755 ~/ai/samples'
 scp en.wav ai@SERVER_IP:ai/samples/en.wav
+```
+**[AI user]** once, get the test; then the one command:
+```sh
+curl -fsSL https://raw.githubusercontent.com/khatwahq/ai-speaking-reviewer/main/deploy/first_recording.py -o ~/ai/deploy/first_recording.py
+chmod 644 ~/ai/samples/en.wav ~/ai/deploy/first_recording.py
+```
+```sh
+aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro -v ~/ai/deploy/first_recording.py:/first.py:ro api python /first.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
+```
+You must see (the numbers and the Arabic will differ):
+```
+1. Settings: ok (tier F0, region southafricanorth, model claude-haiku-5-5)
+2. Recording: ok (16000 Hz, 1 channel, 1.7 s of speech)
+3. Azure key and region: ok (Azure knows the key in this region)
+4. Azure scores the recording: ok (1.2 s)
+   heard: She sells fresh bread every morning.
+   accuracy 93, fluency 96, completeness 100
+5. Claude writes the feedback: ok (2.1 s)
+   (the Arabic text a student would read)
+
+ALL OK
+```
+Below that stands Azure's raw answer. **Send the whole file `~/ai/first-recording.txt` to the AI session, also when all is
+ok:** it shows for the first time what Azure really answers. There is no key in it.
+
+**When a line says FAILED,** do what it says and run the same command again:
+
+| Step | It says | Meaning | Fix |
+| --- | --- | --- | --- |
+| 1 | empty, or a space or quotation mark | a name in `deploy/.env` is not typed right | `nano ~/ai/deploy/.env`, then `aic up -d` |
+| 2 | Make it again | not 16 kHz mono WAV | the `say` line above, or `ffmpeg` below |
+| 3 | good key, but of region ... | the Speech resource is in another region | `AISR_AZURE_SPEECH_REGION` as it says, then `aic up -d` |
+| 3 | Azure does not know the key | wrong or cut key | copy KEY 1 again |
+| 4 | **this tier does not allow it** | F0 has no pronunciation scoring | the S0 key: part 9. Have it ready before you start |
+| 4 | quota used up, or no more calls | F0's limit | wait a minute, then the S0 key |
+| 4 | needs a fix by us (HTTP 400, or not as we expect) | our request or our reading of the answer is wrong | send the file. This needs new code: about an hour |
+| 4 | no answer, or HTTP 404 | too slow, or another address | "Fixes without new code" |
+| 5 | wrong key, no credit | the Anthropic account | new key, or top up in the Console |
+| 5 | refuses the request, model ... | the model's name | `AISR_ANTHROPIC_MODEL` from the list it prints, then `aic up -d` |
+| 5 | took too long | Claude is slow today | run it again, then "Fixes without new code" |
+
+A failure in step 5 does not stop the launch: students get scores and our fixed text. A failure in steps 1 to 4 does.
+
+**Fixes without new code.** In `deploy/.env`, then `aic up -d`:
+
+| Name | When | Value | From version |
+| --- | --- | --- | --- |
+| `AISR_ANTHROPIC_MODEL` | Anthropic does not know the model | a name step 5 lists. If its price differs, tell the AI session | `v1.0.1` |
+| `AISR_FEEDBACK_PROVIDERS` | Claude does not work at all | `template` (our text only) or `deepseek,template` with its key | `v1.0.1` |
+| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `60` | `v1.0.2` |
+| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `20` | `v1.0.2` |
+| `AISR_AZURE_SPEECH_ENDPOINT` | HTTP 404 in step 4 | the whole address, given by the AI session; Microsoft's only | `v1.0.2` |
+
+**Then a real voice, through the front door.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]**
+(`brew install ffmpeg` once), then copy it as above:
+```sh
+ffmpeg -y -i RECORDING.m4a -ac 1 -ar 16000 -c:a pcm_s16le en.wav
 ```
 **[AI user]** paste the **test client's** key at the hidden prompt, then Enter:
 ```sh
@@ -241,8 +302,8 @@ read -rs AISR_SMOKE_API_KEY; export AISR_SMOKE_API_KEY
 aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro -e AISR_SMOKE_API_KEY api python -m speaking_reviewer.smoke --url https://AI_DOMAIN --wav /samples/en.wav --text "THE SENTENCE YOU READ" --locale en-US
 unset AISR_SMOKE_API_KEY
 ```
-You must see: `"ok": true`, believable scores and an Arabic text that a teacher finds right. Microsoft does not say that
-this kind of scoring works on F0: **this is the proof.** If it fails, stop; the launch then needs an S0 key (part 9).
+You must see: `"ok": true`, believable scores and an Arabic text that a teacher finds right. `tenant_quota_exceeded`: the test
+client has no minutes. `invalid api key` or 401: paste the key again. `timeout: the worker did not finish`: `aic logs --tail 50 worker`.
 Suspend the test client in the panel afterwards.
 
 ## 7. Connect the client's platform

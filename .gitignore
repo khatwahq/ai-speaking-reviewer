@@ -6,3 +6,4 @@ __pycache__/
 .ruff_cache/
 /data/
 /build/
+.DS_Store

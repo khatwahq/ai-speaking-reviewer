@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     service_concurrency: int = 20  # marked at the same time, over all workers; above their number it does nothing
     feedback_max_characters: int = 480  # the longest text a student reads (feedback/voice.py)
     feedback_explained_words: int = 10  # wrong words that get their own note from the AI; the others get ours
+    # A silence this long is a pause, and a long one (rhythm.py). First guesses: check them with real recordings.
+    rhythm_short_ms: int = Field(default=200, gt=0)
+    rhythm_long_ms: int = Field(default=400, gt=0)
+    # How much of the fluency score the pauses make up, in percent, when a teacher counts them.
+    rhythm_fluency_percent: int = Field(default=50, ge=0, le=100)
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""

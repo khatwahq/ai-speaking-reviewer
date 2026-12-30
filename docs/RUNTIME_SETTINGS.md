@@ -6,7 +6,8 @@ a setting.
 
 ## The settings
 "Owner" and "ops" are panel roles. The panel enforces them: this service sees one admin caller and stores who it was. It
-marks each owner-only setting in its answer (`owner_only`), so the panel needs no list of its own.
+marks each owner-only setting in its answer (`owner_only`), so the panel needs no list of its own. **The mark is all this
+service does: whoever holds the admin key can change every setting, so the panel must refuse everyone but an owner.**
 Prices are shown here in dollars; the API sends whole micro-dollars, like the rest of it.
 
 ### Service
@@ -86,6 +87,10 @@ At most 5 such checks an hour per provider; more get 429 `too_many_checks`. The 
 down no new model can be saved (409 `model_not_working`), and the old one stays. Putting a provider in or out of the
 order needs no call.
 
+That call only proves the name, the key and the parameters. With `check_answer: true` in the request, the new model writes one
+whole feedback on a made-up reading instead, and its answer must obey the voice rules (409 `answer_not_usable`). It
+costs a fraction of a cent. It is one answer: before a model goes live, still run `make voice-check`.
+
 ## When something is wrong
 - **The database was restored from a backup:** the settings are the older ones too, and nothing in this service can know
   it. The panel keeps the highest version it has seen; when it gets a lower one, it warns the owners and shows the
@@ -135,7 +140,7 @@ in the LMS where it is the LMS's part.
 
 | Status | Body | Codes |
 | --- | --- | --- |
-| 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working` |
+| 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working`, `answer_not_usable` |
 | 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `not_arabic`, `required` |
 | 429 | `{code, settings: [names]}` | `too_many_checks` |
 

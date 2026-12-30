@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from speaking_reviewer import runtime, worker
 from speaking_reviewer.api.assessments import DEFAULT_NOTICE
+from speaking_reviewer.config import get_settings
 from speaking_reviewer.models import Assessment, AssessmentStatus, SettingVersion, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.storage import get_storage
@@ -110,3 +111,12 @@ def test_a_state_that_cannot_be_read_pauses_a_new_process(client, tenant, db):
     assert (shown["value"], shown["problem"]) == ("paused", "not_a_choice")
     assert patch(client, 1, {STATE: "on"}).status_code == 200
     assert work() == ["att-1"]
+
+
+def test_a_pause_from_the_env_without_a_message_blocks_only_its_own_settings(client, tenant, monkeypatch):
+    monkeypatch.setenv("AISR_SERVICE_STATE", "paused")
+    get_settings.cache_clear()
+    assert submit(client, tenant).json()["notice"] == DEFAULT_NOTICE
+    assert patch(client, 0, {"feedback.explained_words": 5}).status_code == 200
+    assert patch(client, 1, {STATE: "paused"}).json() == {"errors": {MESSAGE: "required"}}
+    assert patch(client, 1, {STATE: "on"}).status_code == 200

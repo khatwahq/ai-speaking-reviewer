@@ -6,7 +6,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import Session
 
 from speaking_reviewer import balances, health, runtime, uncharged
@@ -17,7 +17,7 @@ from speaking_reviewer.db import get_session
 from speaking_reviewer.feedback.deepseek import FeedbackError
 from speaking_reviewer.feedback.service import BUILDERS
 from speaking_reviewer.locales import PROSODY_LOCALES
-from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth
+from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth, Reference
 from speaking_reviewer.providers.azure_free import HEALTH, MS_PER_MIN, REST_SECONDS, throttled_24h, used_ms
 from speaking_reviewer.providers.base import ProviderError, ProviderWaitError
 from speaking_reviewer.providers.registry import azure_provider
@@ -166,8 +166,13 @@ def list_providers(db: Session = Depends(get_session)):
             continue  # an older panel refuses a list with an id it does not know: show it only once it is used
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))
-            held = (Assessment.status == AssessmentStatus.QUEUED) & Assessment.waiting
-            waiting = select(func.count(), func.min(Assessment.created_at)).where(held)
+            held = union_all(
+                *(
+                    select(m.created_at).where(m.status == AssessmentStatus.QUEUED, m.waiting)
+                    for m in (Assessment, Reference)
+                )
+            ).subquery()
+            waiting = select(func.count(), func.min(held.c.created_at))
             p["waiting"], p["waiting_since"] = db.execute(waiting).one()
         h = seen.get(p["id"])
         times = (

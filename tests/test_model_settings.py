@@ -9,7 +9,7 @@ from speaking_reviewer import jobs, runtime
 from speaking_reviewer.api import provider_admin
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.feedback import FeedbackResult, service
-from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
+from speaking_reviewer.feedback.deepseek import SYSTEM_PROMPT, DeepSeekFeedbackClient, FeedbackError
 from speaking_reviewer.models import UnchargedSpend, UsageEntry
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.storage import get_storage
@@ -47,7 +47,10 @@ def asked(monkeypatch):
                 return 3
 
             def generate(self, data):
-                return FeedbackResult(reply(), name, 0, 1, 1, 1, name)
+                text = "Great job!" if self.model.startswith("rude") else reply()
+                if self.model.startswith("bad"):
+                    raise FeedbackError("HTTP 404", "not_found")
+                return FeedbackResult(text, name, 0, 1, 1, 1, name)
 
         return Client
 
@@ -192,3 +195,24 @@ def test_real_clients_take_every_setting():
         used = dict.fromkeys(prices.values(), 7) | {f"{provider}_model": "m", f"{provider}_api_key": "fake"}
         client = provider_admin.build_client(provider, env.model_copy(update=used))
         assert client.model == "m" and set(client._prices) == {7} and len(client._prices) == len(prices)
+
+
+@pytest.mark.parametrize(
+    ("model", "code", "cost"),
+    [("deepseek-next", None, 1), ("rude", "answer_not_usable", 1), ("bad", "model_not_working", 0)],
+)
+def test_a_new_model_can_be_asked_for_a_whole_answer(client, db, model, code, cost):
+    body = {"version": 0, "changed_by": "owner", "changes": NEW | {MODEL: model}, "check_answer": True}
+    r = client.patch("/admin/settings", json=body, headers=ADMIN)
+    assert r.status_code == (409 if code else 200)
+    if code:
+        assert r.json() == {"code": code, "settings": [MODEL]}
+    assert uncharged(db) == ([("deepseek", "model_check", cost)] if cost else [])  # paid for, usable or not
+
+
+def test_the_short_check_does_not_judge_the_answer(client):
+    assert patch(client, 0, NEW | {MODEL: "rude"}).status_code == 200
+
+
+def test_the_sample_reading_is_not_in_the_prompt():
+    assert runtime.SAMPLE.reference_text not in SYSTEM_PROMPT

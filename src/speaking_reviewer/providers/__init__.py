@@ -9,7 +9,7 @@ from speaking_reviewer.providers.base import (
     ProviderWaitError,
     WordResult,
 )
-from speaking_reviewer.providers.registry import get_provider
+from speaking_reviewer.providers.registry import ProviderInUse, get_provider
 
 __all__ = [
     "AssessmentResult",
@@ -17,6 +17,7 @@ __all__ = [
     "Provider",
     "ProviderAuthError",
     "ProviderError",
+    "ProviderInUse",
     "ProviderPermanentError",
     "ProviderTransientError",
     "ProviderWaitError",

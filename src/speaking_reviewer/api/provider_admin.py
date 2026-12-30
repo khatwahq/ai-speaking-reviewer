@@ -18,10 +18,6 @@ from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
 from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient, FeedbackError
 from speaking_reviewer.locales import PROSODY_LOCALES
 from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth
-from speaking_reviewer.providers.azure import (
-    MICRO_USD_PER_HOUR,
-    PROSODY_EXTRA_MICRO_USD_PER_HOUR,
-)
 from speaking_reviewer.providers.azure_free import HEALTH, MS_PER_MIN, REST_SECONDS, throttled_24h, used_ms
 from speaking_reviewer.providers.base import ProviderError, ProviderWaitError
 from speaking_reviewer.providers.registry import azure_provider
@@ -113,8 +109,8 @@ def _describe(s: Settings) -> list[dict]:
             "tier_setting": s.azure_speech_tier,
             "role": "primary" if s.provider.lower() == "azure" else "off",
             "region": s.azure_speech_region or None,
-            "price_micro_usd_per_hour": MICRO_USD_PER_HOUR,
-            "prosody_extra_micro_usd_per_hour": PROSODY_EXTRA_MICRO_USD_PER_HOUR,
+            "price_micro_usd_per_hour": s.azure_price_per_hour_micro_usd,
+            "prosody_extra_micro_usd_per_hour": s.azure_prosody_extra_per_hour_micro_usd,
             "prosody_locales": list(PROSODY_LOCALES),
         },
         {
@@ -162,7 +158,7 @@ def list_providers(db: Session = Depends(get_session)):
     for p in _describe(s):
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))
-            held = (Assessment.status == AssessmentStatus.QUEUED) & (Assessment.free_runs > 0)
+            held = (Assessment.status == AssessmentStatus.QUEUED) & Assessment.waiting
             waiting = select(func.count(), func.min(Assessment.created_at)).where(held)
             p["waiting"], p["waiting_since"] = db.execute(waiting).one()
         h = seen.get(p["id"])

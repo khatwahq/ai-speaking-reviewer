@@ -65,6 +65,8 @@ Microsoft. A class that finishes an exam together would wait in one line, so be 
 | `F0` | `AISR_AZURE_SPEECH_KEY_FREE` | recordings wait (`queued`), are never failed or scored 0, and are marked after the change to S0 or in the new month |
 | `auto` | both | the paid key takes over by itself; the worker logs `azure: now using tier S0` once |
 
+- The panel can change the tier, the guard and our price estimates while the service runs; its choice wins over `.env`
+  (`GET /admin/settings` shows both). The keys are only in `.env`, and a new key needs `up -d`.
 - The guard is `AISR_AZURE_FREE_GUARD_MINUTES` (280) of `AISR_AZURE_FREE_CAP_MINUTES` (300). Minutes are reserved in the
   database before each call, over all workers, and kept in `azure_free_usage` (append-only).
 - Free attempts cost us 0 in the ledger. The client's minutes are counted as always.

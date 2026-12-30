@@ -1,6 +1,6 @@
 # Running Khatwa AI from the Control Plane
 
-**Being built** (owner's request, 25 Dec). Works today: `feedback.chain`, the models and their prices,
+**Being built** (owner's request, 25 Dec). Works today: everything under "Azure", `feedback.chain`, the models and their prices,
 `GET` and `PATCH /admin/settings` and the history.
 Everything else on this page is still a plan. Everything except secrets becomes a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
@@ -24,7 +24,7 @@ Prices are shown here in dollars; the API sends whole micro-dollars, like the re
 
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
-| `azure.tier` | `AISR_AZURE_SPEECH_TIER` (`S0`) | owner | which key is used: `F0` free, `S0` paid, `auto` free first and then paid | refused (409 `provider_not_configured`) when a key it needs is missing |
+| `azure.tier` | `AISR_AZURE_SPEECH_TIER` (`S0`) | owner | which key is used: `F0` free, `S0` paid, `auto` free first and then paid | refused (409 `provider_not_configured`) when a key it needs is missing. If the key goes missing later, recordings wait and `OPS_ALERT` says so; none fails |
 | `azure.free_guard_minutes` | `AISR_AZURE_FREE_GUARD_MINUTES` (280) | owner | where the free tier stops each month | 1 to 300; more than Microsoft's 300 is refused |
 | `azure.price_per_hour` | fixed in code: $1.00 | owner | our cost estimate | above $0, up to $20 |
 | `azure.prosody_extra_per_hour` | fixed in code: $0.30 | owner | our cost estimate for prosody | above $0, up to $20 |

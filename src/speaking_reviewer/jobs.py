@@ -113,6 +113,7 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
             status=AssessmentStatus.QUEUED,
             error=str(exc)[:500],
             free_runs=Assessment.free_runs + 1,
+            waiting=True,
             next_run_at=(now or _now()) + exc.delay,
         )
     except PipelineTransient as exc:
@@ -136,7 +137,7 @@ def _write(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> bool:
             Assessment.runs == claimed,
             Assessment.status == AssessmentStatus.PROCESSING,
         )
-        .values(locked_at=None, **values)
+        .values(**{"locked_at": None, "waiting": False, **values})
     )
     if done.rowcount == 0:
         log.warning("assessment %s: dropped the outcome of stale run %s", job_id, claimed)

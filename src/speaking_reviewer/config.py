@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     azure_speech_key_free: str = ""
     azure_free_cap_minutes: int = 300  # Microsoft's monthly allowance (5 hours)
     azure_free_guard_minutes: int = Field(default=280, gt=0)  # where we stop
+    # Our cost estimate for one hour of audio, in micro-USD: speech-to-text, and what prosody adds (azure.py).
+    azure_price_per_hour_micro_usd: int = 1_000_000
+    azure_prosody_extra_per_hour_micro_usd: int = 300_000
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60

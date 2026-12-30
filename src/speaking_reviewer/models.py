@@ -360,6 +360,8 @@ class Assessment(Base):
     runs: Mapped[int] = mapped_column(Integer, default=0)  # claims so far; only ever grows (it identifies the claim)
     # Claims that ended because the provider refused our credentials: they do not count towards MAX_RUNS.
     free_runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The provider could not take the last try (no free minutes, a 429, a refused key): the panel counts these.
+    waiting: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

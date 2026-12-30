@@ -11,8 +11,13 @@ EXPECTED_MS = 200  # a shorter silence where the text expects a pause counts as 
 UNEXPECTED_MS = 400  # this much silence where the text expects nothing is a pause
 
 _END, _SHORT = ".!?؟…", ",;:،؛"
+_OPENING = "\"'«“‘([{"
 _CLOSING = "\"'»”’)]}"
-_NOT_AN_END = {"mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "e.g.", "i.e.", "vs."}
+# A full stop that may or may not end a sentence: after a number ("in 1990." but "am 3. Mai"), after single letters
+# ("U.S.", "a.m.", "J.") and after these. Neither a pause nor its absence there is held against the student.
+_UNSURE = "unsure"
+_SHORTENED = {"mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "vs.", "etc.", "no.", "jr.", "sr."}
+_MAYBE_END = re.compile(r"\d[\d.,]*\.|(?:[^\W\d_]\.)+")
 
 
 def _words(text: str) -> list[list]:
@@ -21,11 +26,14 @@ def _words(text: str) -> list[list]:
     for piece in text.split():
         if not any(c.isalnum() for c in piece):
             if out and re.fullmatch(r"[—–-]+", piece):
-                out[-1][1] = out[-1][1] or "short_pause"
+                if out[-1][1] in (None, _UNSURE):
+                    out[-1][1] = "short_pause"
             continue
-        bare = piece.rstrip(_CLOSING)
+        bare = piece.lstrip(_OPENING).rstrip(_CLOSING)
         mark = None
-        if bare.endswith(tuple(_END)) and bare.lower() not in _NOT_AN_END and not bare[:-1].isdigit():
+        if bare.lower() in _SHORTENED or _MAYBE_END.fullmatch(bare):
+            mark = _UNSURE
+        elif bare.endswith(tuple(_END)):
             mark = "end"
         elif bare.endswith(tuple(_SHORT)) or bare.endswith(("—", "–")):
             mark = "short_pause"
@@ -54,12 +62,20 @@ def assess(reference_text: str, heard: tuple[WordResult, ...]) -> dict[str, Any]
         status = pause = None
         if index + 1 < len(said) and not then_more and _read(word) and _read(said[index + 1][0]):
             pause = max(said[index + 1][0].start_ms - word.start_ms - word.duration_ms, 0)
-            if mark:
+            if mark == _UNSURE:
+                status = None
+            elif mark:
                 status = "matched" if pause >= EXPECTED_MS else "missed"
             else:
                 status = "unexpected" if pause >= UNEXPECTED_MS else "matched"
         items.append(
-            {"index": index, "mark": mark, "status": status, "pause_ms": pause, "azure_break": word.heard_break}
+            {
+                "index": index,
+                "mark": None if mark == _UNSURE else mark,
+                "status": status,
+                "pause_ms": pause,
+                "azure_break": word.heard_break,
+            }
         )
     judged = [i for i in items if i["status"]]
     score = round(100 * sum(i["status"] == "matched" for i in judged) / len(judged)) if judged else None

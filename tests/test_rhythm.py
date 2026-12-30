@@ -54,6 +54,20 @@ def test_abbreviations_numbers_and_dashes():
     assert [i["mark"] for i in r["rhythm"]] == [None, None, None, None, "short_pause", None, "end"]
 
 
+@pytest.mark.parametrize("word", ["1990.", "3.", "2.5.", "U.S.", "a.m.", "J.", "etc.", "Mr.", '"etc."'])
+@pytest.mark.parametrize("pause", [0, 900])
+def test_a_full_stop_that_may_not_end_a_sentence_is_never_held_against_the_student(word, pause):
+    r = rhythm.assess(f"so {word} Then", words(("so", 0), ("x", pause), ("then", 0)))
+    assert (r["rhythm"][1]["mark"], r["rhythm"][1]["status"], r["rhythm"][1]["pause_ms"]) == (None, None, pause)
+    assert r["rhythm_score"] == 100  # only the place before it counts
+
+
+@pytest.mark.parametrize("word", ["1990?", "ok.", "3.5", "a.m.,"])
+def test_what_is_clear_stays_judged(word):
+    r = rhythm.assess(f"{word} then", words(("x", 900), ("then", 0)))
+    assert r["rhythm"][0]["status"] == ("unexpected" if word == "3.5" else "matched")
+
+
 def test_what_cannot_be_judged_is_not_a_mistake():
     r = rhythm.assess(
         "a b c d", words(("a", 900), ("um", 900, "Insertion"), ("b", 900), ("c", 0, "Omission"), ("d", 0))

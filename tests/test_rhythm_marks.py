@@ -196,8 +196,14 @@ def test_the_limits_and_the_share_are_settings(client, tenant, db, monkeypatch):
     assert (r["rhythm"][0]["status"], r["scores"]["fluency"]) == ("missed", 60)
 
 
-def test_no_note_when_the_provider_counts_the_words_differently(client, tenant, db):
-    """Azure says "red", "fox"; the text has one word there, so number 1 would be another word for the teacher."""
-    note = {"index": 0, "hint": "RED"}
-    r = mark(client, tenant, db, rhythm={"notes": [note]}, text="Red-fox runs away.")
-    assert [(e["word"], e["note"]) for e in r["word_errors"]] == [("red", None)] and r["rhythm"] is None
+def test_a_note_finds_its_word_when_the_provider_splits_another(client, tenant, db):
+    """Azure says "red", "fox" for one word of the text: both belong to number 0, and so does its note."""
+    note = {"index": 0, "hint": "RED-fox"}
+    r = mark(client, tenant, db, rhythm={"notes": [note, {"index": 1, "hint": "x"}]}, text="Red-fox runs away.")
+    assert [(e["word"], e["index"], e["note"]) for e in r["word_errors"]] == [("red", 0, note)]
+
+
+def test_no_note_without_certainty(client, tenant, db):
+    """Nothing Azure heard is in the text: a number is still given, a note is not."""
+    r = mark(client, tenant, db, rhythm={"notes": [{"index": 0, "hint": "x"}]}, text="Blue birds sing.")
+    assert [(e["word"], e["index"], e["note"]) for e in r["word_errors"]] == [("red", 0, None)]

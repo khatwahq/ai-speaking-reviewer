@@ -108,3 +108,29 @@ def place(text: str, heard: Sequence[WordResult], cut_ms: int, audio_ms: int) ->
             end = min(cut_ms + parts[-1].start_ms + parts[-1].duration_ms, audio_ms)
         out.append({"index": index, "word": piece, "start_ms": start, "end_ms": end})
     return out
+
+
+def number(text: str, heard: Sequence[WordResult]) -> list[tuple[int, bool]]:
+    """For each word heard: the number of our word it belongs to, and whether that is certain. A word that is not in the
+    text points at the next one. Without certainty the number is the nearest that fits; nothing may be hung on it."""
+    last = max(len(split(text)) - 1, 0)
+    ours = [_bare(p) or p for p in split(text)]
+    theirs = _of_the_text(heard)
+    spans = _spans(ours, [_bare(w.word) for w in theirs])
+    if len(ours) == len(theirs) and all(span == (i, i + 1) for i, span in spans.items()):
+        belongs = {j: j for j in range(len(theirs))}  # one for one, however each side writes them (5 / five)
+    else:
+        belongs = {j: i for i, (start, end) in spans.items() for j in range(start, end)}
+    out, following, j = [], 0, 0
+    for word in heard:
+        counted = word.error_type.lower() != "insertion" and bool(_bare(word.word))
+        if not counted:
+            out.append((following, True))
+            continue
+        sure = j in belongs
+        index = belongs[j] if sure else min(following, last)
+        # The next piece of the same word of ours ("well" + "known") does not open a new number.
+        following = index if sure and belongs.get(j + 1) == index else index + 1
+        out.append((index, sure))
+        j += 1
+    return out

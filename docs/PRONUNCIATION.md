@@ -22,8 +22,8 @@ and gets no number. The first word is 0. Punctuation stays on its word.
 
 `I would like to book a table for two, please.` has **10** words: `I` 0, `like` 2, `table` 6, `for` 7, `two,` 8, `please.` 9.
 
-Today `word_errors[].index` counts the words as Azure returns them. For almost every text that is the same number; for a
-word that Azure splits (`well-known`) it is not. The build changes it to this rule for every new result.
+`word_errors[].index` follows the same rule, also when Azure counts otherwise (`well-known` as two words). Results
+made by `v1.2.0` or older keep Azure's numbers; for almost every text they are the same.
 
 ## 1. The teacher's recording: `POST /v1/references` (multipart) -> 202
 **Built.** [API.md](API.md) says how it behaves in detail.

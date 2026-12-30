@@ -36,6 +36,10 @@ class ProviderPermanentError(ProviderError):
     """Bad audio or missing config: retrying will not help."""
 
 
+class ProviderNoSpeechError(ProviderPermanentError):
+    """The provider listened and recognised no speech."""
+
+
 @dataclass(frozen=True)
 class PhonemeResult:
     phoneme: str

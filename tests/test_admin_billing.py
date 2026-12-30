@@ -236,6 +236,7 @@ def test_cost_report_splits_by_provider_and_adds_up(client, tenant, db):
         ],
         "unsplit_micro_usd": 40,
         "cost_micro_usd": 1061,
+        "references": {"count": 0, "billed_ms": 0, "cost_micro_usd": 0},
     }
     report = _costs(client)  # no dates: lifetime
     assert report == {"from": None, "to": None, "rows": [{"tenant_id": tenant["id"], **amounts}], "totals": amounts}

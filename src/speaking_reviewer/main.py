@@ -6,7 +6,17 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from speaking_reviewer.api import admin, assessments, audio, billing, provider_admin, quotas, settings_admin, tenant
+from speaking_reviewer.api import (
+    admin,
+    assessments,
+    audio,
+    billing,
+    provider_admin,
+    quotas,
+    references,
+    settings_admin,
+    tenant,
+)
 from speaking_reviewer.body_limit import BodyLimitMiddleware
 from speaking_reviewer.config import get_settings
 
@@ -39,6 +49,7 @@ app.include_router(billing.tenant_router)
 app.include_router(tenant.router)
 app.include_router(assessments.router)
 app.include_router(audio.router)
+app.include_router(references.router)
 app.include_router(quotas.router)
 
 

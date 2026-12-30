@@ -124,6 +124,28 @@ def _same_attempt(db: Session, existing: Assessment, chosen: str | None) -> Asse
     return _out(db, existing)
 
 
+def read_recording(audio: UploadFile) -> bytes:
+    """The uploaded WAV, or the refusal of what the provider would reject anyway, before it holds any quota."""
+    if (audio.content_type or "").lower() not in WAV_TYPES:
+        raise HTTPException(415, "unsupported audio type: send WAV")
+    data = audio.file.read(get_settings().max_upload_bytes + 1)
+    if not data:
+        raise HTTPException(422, "empty audio")
+    if len(data) > get_settings().max_upload_bytes:
+        raise HTTPException(413, "audio too large")
+    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        raise HTTPException(415, "unsupported audio type: send WAV")
+    try:
+        info = decode_header(data)
+    except AudioError as exc:
+        raise HTTPException(415, str(exc)) from None
+    if (info.sample_rate, info.channels) != (SAMPLE_RATE, CHANNELS):
+        raise HTTPException(415, "unsupported audio: send 16 kHz mono WAV")
+    if duration_ms(data) > (MAX_SECONDS + TOLERANCE_SECONDS) * 1000:  # same limit prepare_audio applies before trimming
+        raise HTTPException(413, f"recording longer than {MAX_SECONDS + TOLERANCE_SECONDS} s")
+    return data
+
+
 @router.post(
     "/assessments",
     response_model=AssessmentOut,
@@ -155,24 +177,7 @@ def submit(  # sync: it may wait on the tenant row lock, which must not block th
         raise HTTPException(422, "criteria must be JSON") from None
     if not isinstance(parsed, dict):
         raise HTTPException(422, "criteria must be a JSON object")
-    if (audio.content_type or "").lower() not in WAV_TYPES:
-        raise HTTPException(415, "unsupported audio type: send WAV")
-    data = audio.file.read(get_settings().max_upload_bytes + 1)
-    if not data:
-        raise HTTPException(422, "empty audio")
-    if len(data) > get_settings().max_upload_bytes:
-        raise HTTPException(413, "audio too large")
-    if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
-        raise HTTPException(415, "unsupported audio type: send WAV")
-    # Refuse what the provider would reject anyway, before it holds any quota.
-    try:
-        info = decode_header(data)
-    except AudioError as exc:
-        raise HTTPException(415, str(exc)) from None
-    if (info.sample_rate, info.channels) != (SAMPLE_RATE, CHANNELS):
-        raise HTTPException(415, "unsupported audio: send 16 kHz mono WAV")
-    if duration_ms(data) > (MAX_SECONDS + TOLERANCE_SECONDS) * 1000:  # same limit prepare_audio applies before trimming
-        raise HTTPException(413, f"recording longer than {MAX_SECONDS + TOLERANCE_SECONDS} s")
+    data = read_recording(audio)
     # One submission per tenant at a time from here to the commit, so each preflight sees the jobs accepted before it.
     db.refresh(tenant, with_for_update=True)
     existing = db.scalar(same_attempt)  # the same attempt may have been accepted while we waited

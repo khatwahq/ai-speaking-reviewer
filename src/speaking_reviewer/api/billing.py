@@ -251,6 +251,14 @@ class FeedbackCost(BaseModel):
     micro_usd: int
 
 
+class ReferenceCosts(BaseModel):
+    """The teachers' recordings, already inside the sums beside it: take them off for an average per attempt."""
+
+    count: int = 0
+    billed_ms: int = 0
+    cost_micro_usd: int = 0
+
+
 class CostTotals(BaseModel):
     """speech + every feedback part + unsplit = cost_micro_usd, always."""
 
@@ -260,6 +268,7 @@ class CostTotals(BaseModel):
     feedback: list[FeedbackCost] = []
     unsplit_micro_usd: int = 0  # charged before the split was recorded: the parts are unknown
     cost_micro_usd: int = 0
+    references: ReferenceCosts = Field(default_factory=ReferenceCosts)
 
 
 class CostRow(CostTotals):
@@ -284,6 +293,9 @@ def _cost_totals(records) -> CostTotals:
         out.billed_ms += int(r["billed_ms"])
         out.speech_micro_usd += int(r["speech"])
         out.cost_micro_usd += int(r["cost"])
+        out.references.count += int(r["ref_count"])
+        out.references.billed_ms += int(r["ref_ms"])
+        out.references.cost_micro_usd += int(r["ref_cost"])
         if r["split_rows"]:
             feedback[r["feedback_provider"]] = feedback.get(r["feedback_provider"], 0) + int(r["feedback"])
     out.feedback = [FeedbackCost(provider=p, micro_usd=v) for p, v in sorted(feedback.items())]
@@ -334,6 +346,9 @@ def cost_report(
         func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
         func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
         func.sum(UsageEntry.cost_micro_usd).label("cost"),
+        func.count().filter(~ATTEMPT).label("ref_count"),
+        func.coalesce(func.sum(UsageEntry.billed_ms).filter(~ATTEMPT), 0).label("ref_ms"),
+        func.coalesce(func.sum(UsageEntry.cost_micro_usd).filter(~ATTEMPT), 0).label("ref_cost"),
     ).group_by(UsageEntry.tenant_id, UsageEntry.feedback_provider)
     if from_date:
         q = q.where(UsageEntry.created_at >= datetime.combine(from_date, time.min, zone))

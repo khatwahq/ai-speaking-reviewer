@@ -275,7 +275,7 @@ def test_a_waiting_recording_holds_the_pool_but_no_student(client, tenant, db):
 
 
 def test_the_reports(client, tenant, db):
-    """Students and attempts: left out. Minutes and costs: counted."""
+    """Left out of students, attempts and activity; counted in the client's minutes and our costs, and shown apart."""
     send(client, tenant)
     run(db, azure())
     cost = round(CLIP_MS / 3.6)
@@ -295,6 +295,7 @@ def test_the_reports(client, tenant, db):
         assert (costs["attempts"], costs["billed_ms"], costs["cost_micro_usd"]) == (attempts, ms, micro_usd)
         assert (costs["speech_micro_usd"], costs["unsplit_micro_usd"]) == (cost, micro_usd - cost)
         assert costs["feedback"] == []
+        assert costs["references"] == {"count": 1, "billed_ms": CLIP_MS, "cost_micro_usd": cost}
         spend = ask("reports/provider-spend", **days)
         assert (spend["providers"][0]["total_micro_usd"], spend["providers"][0]["uncharged_micro_usd"]) == (cost, 0)
         activity = ask("reports/activity", **days)["tenants"][0]

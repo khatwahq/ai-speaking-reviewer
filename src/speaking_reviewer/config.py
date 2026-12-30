@@ -1,7 +1,8 @@
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +29,11 @@ class Settings(BaseSettings):
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""
+    # For a fault that must not wait for new code: the whole address of the recognition call, and how long to wait.
+    # The limits keep a recording inside its worker's 5-minute lease.
+    azure_speech_endpoint: str = ""
+    azure_timeout_seconds: float = Field(default=30, ge=5, le=60)
+    feedback_timeout_seconds: float = Field(default=8, ge=3, le=20)  # each try, whichever provider writes
     # S0 = the paid key only. F0 = the free key only: recordings wait at the guard. auto = free until the guard, then
     # paid. The free resource must be in the same region.
     azure_speech_tier: Literal["S0", "F0", "auto"] = "S0"
@@ -65,6 +71,15 @@ class Settings(BaseSettings):
     deepseek_price_output_micro_usd: int = 1_200_000
 
     settings_version: int = 0  # set by runtime.py, never by .env: the version of the panel's changes on top of it
+
+    @field_validator("azure_speech_endpoint")
+    @classmethod
+    def _microsofts(cls, value: str) -> str:
+        """The key goes to this address, so a typing error must not send it to a stranger."""
+        host = urlsplit(value).hostname or ""
+        if value and not (value.startswith("https://") and host.endswith((".microsoft.com", ".azure.com"))):
+            raise ValueError("must be an https:// address of microsoft.com or azure.com")
+        return value
 
     def feedback_chain(self) -> list[str]:
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not

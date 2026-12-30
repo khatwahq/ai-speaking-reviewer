@@ -29,7 +29,7 @@ def azure(monkeypatch):
     get_settings.cache_clear()
     fake = Azure()
 
-    def build(key, region, *, timeout, prices):
+    def build(key, region, *, timeout, prices, endpoint):
         transport = httpx.MockTransport(fake)
         return AzurePronunciationProvider(key, region, timeout=timeout, prices=prices, transport=transport)
 

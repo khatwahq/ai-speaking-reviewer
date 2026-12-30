@@ -24,7 +24,7 @@ class SettingOut(BaseModel):
     default: Any  # from .env
     source: Literal["panel", "env"]
     problem: str | None  # why the stored value cannot be used
-    owner_only: bool
+    owner_only: bool  # for the panel to enforce: this service cannot tell who the person is
     type: str
     unit: str | None
     min: int | None
@@ -45,6 +45,7 @@ class SettingsPatch(BaseModel):
     version: Annotated[StrictInt, Field(ge=0)]  # the one this change is based on
     changed_by: ChangedBy
     changes: Annotated[dict[str, Any], Field(min_length=1, max_length=100)]
+    check_answer: bool = False  # a new model must also write one whole feedback that obeys our voice
 
 
 class Change(BaseModel):
@@ -99,7 +100,7 @@ def get_all(db: Session = Depends(get_session)):
     "",
     response_model=SettingsOut,
     responses={
-        409: {"description": "stale_version, provider_not_configured or model_not_working"},
+        409: {"description": "stale_version, provider_not_configured, model_not_working or answer_not_usable"},
         422: {"description": "Not valid"},
         429: {"description": "too_many_checks: 5 new models tried within an hour"},
     },
@@ -108,7 +109,11 @@ def change(body: SettingsPatch, db: Session = Depends(get_session)):
     if "\x00" in body.changed_by:  # PostgreSQL cannot store it
         return JSONResponse({"errors": {"changed_by": "wrong_type"}}, 422)
     try:
-        return _out(runtime.change(db, body.version, body.changes, body.changed_by, get_settings()))
+        return _out(
+            runtime.change(
+                db, body.version, body.changes, body.changed_by, get_settings(), whole_answer=body.check_answer
+            )
+        )
     except runtime.NotValid as exc:
         errors = {name.encode("utf-8", "replace").decode(): code for name, code in exc.errors.items()}
         return JSONResponse({"errors": errors}, 422)

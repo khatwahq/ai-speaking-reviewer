@@ -64,8 +64,8 @@ def test_before_any_change_the_env_counts(client):
         "type": "list",
         "unit": None,
         "min": 0,
-        "max": 2,
-        "choices": ["anthropic", "deepseek"],
+        "max": 3,
+        "choices": ["anthropic", "deepseek", "openai"],
     }
     assert settings["feedback.anthropic.price_input"] == same | {
         "value": 100_000,
@@ -183,7 +183,7 @@ def test_a_setting_this_version_does_not_know_is_kept(client, db):
 def test_an_unusable_stored_value_keeps_the_last_good_one_and_alerts_once(client, db, caplog):
     store(db, 1, ["deepseek"])
     assert runtime.read(db).values[CHAIN] == ["deepseek"]
-    store(db, 2, ["openai"])
+    store(db, 2, ["later-provider"])
     with caplog.at_level(logging.CRITICAL):
         chain = get(client)["settings"][CHAIN]
         get(client)
@@ -233,6 +233,35 @@ def test_the_panel_sees_the_new_roles_at_once(client):
     assert roles() == {"anthropic": "off", "deepseek": "primary"}
     patch(client, 1, [])
     assert roles() == {"anthropic": "off", "deepseek": "off"}
+
+
+def test_openai_is_shown_while_it_is_in_the_order_in_use(client, monkeypatch):
+    def shown():
+        day = "?from=2026-12-01&to=2026-12-02"
+        routes = ("/admin/providers", "/admin/providers/balances", f"/admin/reports/provider-spend{day}")
+        found = {"openai" in [p["id"] for p in client.get(r, headers=ADMIN).json()["providers"]] for r in routes}
+        assert len(found) == 1  # the three agree
+        return found.pop()
+
+    def env(**kw):
+        for name, value in kw.items():
+            monkeypatch.setenv(f"AISR_{name}", value)
+        get_settings.cache_clear()
+
+    assert not shown() and "feedback.openai.model" in get(client)["settings"]
+    assert patch(client, 0, ["openai"]).json()["code"] == "provider_not_configured"
+    env(OPENAI_API_KEY="fake")
+    assert shown()
+    three = ["openai", "anthropic", "deepseek"]
+    assert patch(client, 0, three).json()["settings"][CHAIN]["value"] == three
+    env(OPENAI_API_KEY="")
+    assert shown()  # only the panel's order names it
+    env(FEEDBACK_PROVIDERS="openai,template")
+    patch(client, 1, ["anthropic"])
+    assert not shown()  # only .env names it, and the panel's order wins
+    env(FEEDBACK_PROVIDERS="template,openai")
+    patch(client, 2, None)
+    assert not shown()  # after the template: never called
 
 
 def test_the_next_recording_uses_the_new_order_and_the_running_one_keeps_its_own(client, tenant, db, monkeypatch):

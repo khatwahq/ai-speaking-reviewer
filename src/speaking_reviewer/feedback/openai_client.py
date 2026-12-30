@@ -16,6 +16,7 @@ class OpenAIFeedbackClient(DeepSeekFeedbackClient):
 
     name = "openai"
     label = "OpenAI"
+    ping_tokens = 16  # OpenAI may answer 400 to a smaller cap, and a good key would look bad
 
     @classmethod
     def from_settings(cls, settings) -> "OpenAIFeedbackClient | None":

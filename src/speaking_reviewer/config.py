@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
-    # OpenAI. Used only when its key is set and "openai" is in AISR_FEEDBACK_PROVIDERS. Micro-USD per 1M tokens: $0.10
+    # OpenAI. Used only when its key is set and "openai" is in the feedback order. Micro-USD per 1M tokens: $0.10
     # input, $0.50 output, $0.01 cached, $0.125 cache write. Source: developers.openai.com/api/docs/pricing (25 Dec).
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
@@ -79,9 +79,15 @@ class Settings(BaseSettings):
             raise RuntimeError("AISR_FEEDBACK_PROVIDERS: unknown provider " + ", ".join(unknown))
         return names
 
+    def ai_chain(self) -> list[str]:
+        """The providers that can be called: nothing after "template" ever is."""
+        names = self.feedback_chain()
+        return names[: names.index("template")] if "template" in names else names
+
     @property
     def uses_openai(self) -> bool:
-        return bool(self.openai_api_key) or "openai" in self.feedback_chain()
+        """Ask it of runtime.read(): the panel's order counts, not only .env."""
+        return bool(self.openai_api_key) or "openai" in self.ai_chain()
 
     def require_secrets(self) -> None:
         """Fail fast at startup: without these the service cannot authenticate anyone (names only, never values)."""

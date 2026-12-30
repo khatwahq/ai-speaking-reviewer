@@ -51,7 +51,7 @@ def asked(monkeypatch):
 
         return Client
 
-    monkeypatch.setattr(service, "BUILDERS", {n: builder(n) for n in ("anthropic", "deepseek")})
+    monkeypatch.setattr(service, "BUILDERS", {n: builder(n) for n in ("anthropic", "deepseek", "openai")})
     monkeypatch.setattr(runtime, "BUILDERS", service.BUILDERS)
     return seen
 
@@ -85,6 +85,25 @@ def test_a_model_comes_with_all_its_prices(client, asked):
     missing = ("feedback.deepseek.price_output", "feedback.deepseek.price_cached_input")
     assert (r.status_code, r.json()) == (422, {"errors": dict.fromkeys(missing, "required")})
     assert asked == []
+
+
+def test_openai_follows_the_same_rules(client, db, monkeypatch, asked):
+    model, prices = "feedback.openai.model", [f"feedback.openai.{p}" for p in runtime.PRICES["openai"]]
+    new = {model: "openai-next"} | dict.fromkeys(prices, 9)
+    assert len(prices) == 4
+    r = patch(client, 0, new)
+    assert (r.status_code, r.json()) == (409, {"code": "provider_not_configured", "settings": [model]})
+    monkeypatch.setenv("AISR_OPENAI_API_KEY", "fake")
+    get_settings.cache_clear()
+    r = patch(client, 0, {model: "openai-next"})
+    assert (r.status_code, r.json()) == (422, {"errors": dict.fromkeys(prices, "required")})
+    assert asked == []
+    for _ in range(4):
+        assert patch(client, 0, new | {model: "bad"}).json()["code"] == "model_not_working"
+    r = patch(client, 0, new)
+    assert r.status_code == 200 and r.json()["settings"][model]["value"] == "openai-next"
+    assert asked[-1] == ("openai", "openai-next", 9) and uncharged(db) == [("openai", "model_check", 3)]
+    assert patch(client, 1, new | {model: "openai-later"}).json()["code"] == "too_many_checks"
 
 
 def test_a_model_that_does_not_answer_is_not_saved(client, db):
@@ -170,6 +189,6 @@ def test_the_panels_test_button_asks_the_model_in_use(client, monkeypatch):
 def test_real_clients_take_every_setting():
     env = get_settings()
     for provider, prices in runtime.PRICES.items():
-        used = dict.fromkeys(prices.values(), 7) | {f"{provider}_model": "m"}
+        used = dict.fromkeys(prices.values(), 7) | {f"{provider}_model": "m", f"{provider}_api_key": "fake"}
         client = provider_admin.build_client(provider, env.model_copy(update=used))
         assert client.model == "m" and set(client._prices) == {7} and len(client._prices) == len(prices)

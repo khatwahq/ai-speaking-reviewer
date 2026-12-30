@@ -1,8 +1,7 @@
 # Running Khatwa AI from the Control Plane
 
-Works today, except two things: `recording.max_seconds` waits until the LMS reads it (lowering it now would refuse a
-recording the student has just made), and `openai` joins the lists with its adapter. Everything but secrets is a setting the panel changes
-while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
+Works today, except one thing: `recording.max_seconds` waits until the LMS reads it (lowering it now would refuse a
+recording the student has just made). Everything but secrets is a setting the panel changes while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
 a setting.
 
 ## The settings
@@ -37,7 +36,7 @@ the guard would mean nothing.
 | --- | --- | --- | --- | --- |
 | `feedback.chain` | `AISR_FEEDBACK_PROVIDERS` | owner, ops | the order the AI providers are tried in; our template is always last and not in the list | 0 to 3 of `anthropic`, `deepseek`, `openai`, each once; one without a key is refused. An empty list means only our template: scores go on, no AI is paid. It is the way out when every provider is down or too expensive |
 | `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices**: a new model without all of that provider's prices in the same request is refused (422 `required`) |
-| `feedback.<provider>.price_input`, `.price_output`, `.price_cached_input`, and `.price_cache_write` (Anthropic) | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, in micro-dollars per million tokens | 1 to 100,000,000 ($100) |
+| `feedback.<provider>.price_input`, `.price_output`, `.price_cached_input`, and `.price_cache_write` (Anthropic and OpenAI) | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, in micro-dollars per million tokens | 1 to 100,000,000 ($100) |
 | `feedback.max_characters` | fixed in code: 480 | owner | the longest text a student reads | 420 to 480; under 420 one strength and one step to fix no longer fit |
 | `feedback.explained_words` | fixed in code: 10 | owner | wrong words that get their own note from the AI; the others get our fixed sentence | 0 to 10 |
 
@@ -144,6 +143,10 @@ in the LMS where it is the LMS's part.
 been saved: it reads `GET` again and compares the version.
 
 `GET /admin/providers` also gets `service_state`, so the panel does not raise its "recordings wait" alert in a pause.
+
+`openai` is always a choice here, and its model and prices are always listed. `GET /admin/providers` and the balances
+show it only once its key is set or it is in the order in use, because an older panel refuses a list with an id it does
+not know. The spend report does the same, and also shows it while it has spend.
 
 This replaces the separate `/admin/feedback-chain`: the same rules, with the chain as one setting.
 

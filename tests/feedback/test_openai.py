@@ -76,7 +76,7 @@ def test_model_and_prices_are_settings():
 
     made = client(handler, openai_model="another-model", openai_price_output_micro_usd=1_000_000)
     assert made.generate(DATA).cost_micro_usd == COST + 100 and seen[0]["model"] == "another-model"
-    assert made.ping() == COST + 100 and seen[1]["max_completion_tokens"] == 1
+    assert made.ping() == COST + 100 and seen[1]["max_completion_tokens"] == 16  # not 1: it may be refused
 
 
 @pytest.mark.parametrize(

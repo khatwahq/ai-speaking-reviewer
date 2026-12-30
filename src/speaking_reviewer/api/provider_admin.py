@@ -93,9 +93,7 @@ def _last4(key: str) -> str | None:
 
 
 def _describe(s: Settings) -> list[dict]:
-    chain = s.feedback_chain()
-    if "template" in chain:
-        chain = chain[: chain.index("template")]  # nothing after the template is ever called
+    chain = s.ai_chain()
 
     def role(name: str) -> str:
         return "off" if name not in chain else "primary" if chain[0] == name else "fallback"
@@ -184,6 +182,7 @@ def list_providers(db: Session = Depends(get_session)):
 @router.get("/balances", response_model=BalancesOut)
 def list_balances(db: Session = Depends(get_session)):
     """What the providers themselves say: DeepSeek's balance, Anthropic's cost report (with an Admin key)."""
+    s = runtime.read(db, get_settings()).settings
     deepseek = balances.latest(db).get("deepseek")
     costs = [
         ReportedCost(
@@ -195,7 +194,7 @@ def list_balances(db: Session = Depends(get_session)):
         )
         for c in balances.latest_costs(db)
     ]
-    openai = [ProviderMoney(id="openai", billing="prepaid")] if get_settings().uses_openai else []
+    openai = [ProviderMoney(id="openai", billing="prepaid")] if s.uses_openai else []
     return BalancesOut(
         providers=[
             ProviderMoney(id="azure_speech", billing="postpaid"),

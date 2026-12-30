@@ -15,7 +15,7 @@ from sqlalchemy import Date, cast, func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import balances, ledger
+from speaking_reviewer import balances, ledger, runtime
 from speaking_reviewer.api.admin import MS_PER_MIN, _tenant
 from speaking_reviewer.api.deps import current_tenant, require_admin
 from speaking_reviewer.api.schemas import MAX_MINUTES, PACK_ID_PATTERN
@@ -424,7 +424,7 @@ def provider_spend(
         for name, amount in ((speech, int(r["speech"])), (r["feedback_provider"], int(r["feedback"]))):
             if amount and name in spent:
                 spent[name][r["day"]] = spent[name].get(r["day"], 0) + amount
-    if not spent["openai"] and not get_settings().uses_openai:
+    if not spent["openai"] and not runtime.read(db, get_settings()).settings.uses_openai:
         del spent["openai"]  # an older panel does not know it, so it appears only once it is used
     read = balances.latest(db)
     providers = [

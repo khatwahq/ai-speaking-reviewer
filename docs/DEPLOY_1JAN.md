@@ -100,9 +100,9 @@ You must see: `passwordauthentication no` and `permitrootlogin without-password`
 close the first. If it fails: `rm /etc/ssh/sshd_config.d/00-keys-only.conf && systemctl reload ssh`.
 
 ## 3. The version to run
-`v1.0.0` is published (28 Dec, commit `80298adf`). Nothing to do here. The line for `AISR_IMAGE` in part 4:
+`v1.0.1` is published (28 Dec, commit `aaf2adba`). Nothing to do here. The line for `AISR_IMAGE` in part 4:
 ```
-ghcr.io/khatwahq/ai-speaking-reviewer@sha256:de86947324f3062f6202d5684c480e6bf92bf143b4f543c3b47848c9104d2973
+ghcr.io/khatwahq/ai-speaking-reviewer@sha256:25bc526aaced492466be52ebea14bade589ca1117ea6a618b2ff9c09a8d80309
 ```
 **The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
 `read:packages`): make it now, keep it in your password manager, use it in part 5.
@@ -115,7 +115,7 @@ ssh ai@SERVER_IP
 **[AI user]**
 ```sh
 cd ~/ai
-curl -fsSL https://github.com/khatwahq/ai-speaking-reviewer/archive/refs/tags/v1.0.0.tar.gz | tar -xz --strip-components=1 --wildcards '*/deploy/*'
+curl -fsSL https://github.com/khatwahq/ai-speaking-reviewer/archive/refs/tags/v1.0.1.tar.gz | tar -xz --strip-components=1 --wildcards '*/deploy/*'
 bash deploy/init-env.sh
 nano deploy/.env
 ```

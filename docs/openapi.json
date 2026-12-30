@@ -680,6 +680,17 @@
             "type": "string",
             "title": "Error",
             "default": ""
+          },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
           }
         },
         "type": "object",

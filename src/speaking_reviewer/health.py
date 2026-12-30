@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from speaking_reviewer.db import get_session
@@ -18,6 +18,7 @@ from speaking_reviewer.models import ProviderHealth
 log = logging.getLogger(__name__)
 
 TEST_EVERY = timedelta(minutes=1)
+MODEL_CHECKS = 5  # an hour, per provider
 
 Observer = Callable[[str, str | None], None]  # (provider id, error code or None when it worked)
 
@@ -136,6 +137,27 @@ class Pause:
 
 NO_PAUSE = Pause()
 SHARED_PAUSE = Pause(pause_seconds, start_pause, end_pause)
+
+
+def claim_model_check(db, provider: str) -> bool:
+    """True when the panel may try a new model now: at most 5 tries an hour per provider, over all API processes."""
+    now = datetime.now(UTC)
+    over = ProviderHealth.model_checks_from.is_(None) | (ProviderHealth.model_checks_from <= now - timedelta(hours=1))
+    claimed = db.scalar(
+        insert(ProviderHealth)
+        .values(provider=provider, model_checks_from=now, model_checks=1)
+        .on_conflict_do_update(
+            index_elements=[ProviderHealth.provider],
+            set_={
+                "model_checks_from": case((over, now), else_=ProviderHealth.model_checks_from),
+                "model_checks": case((over, 1), else_=ProviderHealth.model_checks + 1),
+            },
+            where=over | (ProviderHealth.model_checks < MODEL_CHECKS),
+        )
+        .returning(ProviderHealth.provider)
+    )
+    db.commit()
+    return claimed is not None
 
 
 def claim_test(db, provider: str) -> bool:

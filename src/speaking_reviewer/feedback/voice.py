@@ -15,8 +15,7 @@ VERSION = "khatwa-2"  # stored with every result; tests/feedback/test_voice.py f
 
 SUMMARY_MAX, STRENGTH_MAX, FIX_MAX, NOTE_MAX = 140, 90, 120, 90  # characters
 MAX_STRENGTHS = MAX_FIXES = 2
-TEXT_MAX = 480  # the whole text; one strength and one fix always fit
-MAX_EXPLAINED = 10  # more wrong words than this are covered by the text only
+TEXT_MAX = 480  # the whole text at most, whatever the settings say; from 420 up one strength and one fix always fit
 
 UNHEARD, EXCELLENT, GOOD, CHOPPY, INCOMPLETE, WEAK = "unheard", "excellent", "good", "choppy", "incomplete", "weak"
 
@@ -93,7 +92,9 @@ def level(data: FeedbackInput) -> str:
 
 def sent_errors(data: FeedbackInput) -> list[tuple[int, WordError]]:
     """The (id, error) pairs a provider may talk about. Inserted words are the student's own speech: never sent."""
-    return [(i, e) for i, e in enumerate(data.word_errors) if e.error_type not in ("insertion", "none")][:MAX_EXPLAINED]
+    return [(i, e) for i, e in enumerate(data.word_errors) if e.error_type not in ("insertion", "none")][
+        : data.explained_words
+    ]
 
 
 def is_mostly_arabic(text: str) -> bool:
@@ -228,6 +229,6 @@ def compose(reply: Reply, data: FeedbackInput) -> str:
     strengths, fixes = list(reply.strengths), list(reply.fixes)
     while True:
         text = " ".join([greeting, reply.summary, *strengths, *fixes, closing])
-        if len(text) <= TEXT_MAX or (len(strengths) <= 1 and len(fixes) <= 1):
+        if len(text) <= min(data.max_characters, TEXT_MAX) or (len(strengths) <= 1 and len(fixes) <= 1):
             return text
         (strengths if len(strengths) > 1 else fixes).pop()

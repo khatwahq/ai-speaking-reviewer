@@ -14,6 +14,12 @@ class Settings(BaseSettings):
     heartbeat_file: str = "/tmp/worker-heartbeat"  # noqa: S108  (the worker touches it; the container healthcheck reads it)
     audio_dir: str = "./data/audio"
     max_upload_bytes: int = 2 * 1024 * 1024  # 30 s of 16 kHz mono PCM16 is about 1 MB
+    # paused: recordings are accepted and wait, none is marked or paid. Normally changed on the panel (runtime.py).
+    service_state: Literal["on", "paused"] = "on"
+    service_message: str = ""  # what students read meanwhile
+    service_concurrency: int = 20  # marked at the same time, over all workers; above their number it does nothing
+    feedback_max_characters: int = 480  # the longest text a student reads (feedback/voice.py)
+    feedback_explained_words: int = 10  # wrong words that get their own note from the AI; the others get ours
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""
@@ -23,6 +29,9 @@ class Settings(BaseSettings):
     azure_speech_key_free: str = ""
     azure_free_cap_minutes: int = 300  # Microsoft's monthly allowance (5 hours)
     azure_free_guard_minutes: int = Field(default=280, gt=0)  # where we stop
+    # Our cost estimate for one hour of audio, in micro-USD: speech-to-text, and what prosody adds (azure.py).
+    azure_price_per_hour_micro_usd: int = 1_000_000
+    azure_prosody_extra_per_hour_micro_usd: int = 300_000
     # Product defaults (owner decisions 22 Dec 2026): 20,000 minutes pool, 20 minutes per student.
     default_pool_seconds: int = 20_000 * 60
     default_student_seconds: int = 20 * 60
@@ -49,6 +58,8 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+
+    settings_version: int = 0  # set by runtime.py, never by .env: the version of the panel's changes on top of it
 
     def feedback_chain(self) -> list[str]:
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not

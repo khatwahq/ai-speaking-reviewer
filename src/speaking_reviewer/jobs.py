@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from speaking_reviewer import ledger, uncharged
@@ -25,6 +25,7 @@ log = logging.getLogger(__name__)
 
 MAX_RUNS = 5
 LEASE = timedelta(minutes=5)
+CLAIM_LOCK = 7_314_003  # any fixed number of our own (azure_free.py has another)
 BACKOFF = (timedelta(seconds=10), timedelta(seconds=30), timedelta(minutes=2), timedelta(minutes=10))
 
 
@@ -62,9 +63,20 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def claim_next(db: Session, now: datetime | None = None) -> Assessment | None:
+def _full(db: Session, limit: int, now: datetime) -> bool:
+    """Are `limit` recordings being marked? The lock lasts until the claim is committed, so two workers never both take
+    the last place. A dead worker's place is free again when its lease ends."""
+    db.execute(select(func.pg_advisory_xact_lock(CLAIM_LOCK)))
+    busy = (Assessment.status == AssessmentStatus.PROCESSING) & (Assessment.locked_at >= now - LEASE)
+    return db.scalar(select(func.count()).where(busy)) >= limit
+
+
+def claim_next(db: Session, now: datetime | None = None, limit: int | None = None) -> Assessment | None:
     now = now or _now()
     while True:
+        if limit is not None and _full(db, limit, now):
+            db.rollback()
+            return None
         job = db.scalar(
             select(Assessment)
             .where(
@@ -97,9 +109,9 @@ def claim_next(db: Session, now: datetime | None = None) -> Assessment | None:
         return job
 
 
-def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bool:
-    """Process one job. Returns False when the queue is empty."""
-    job = claim_next(db, now)
+def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None, limit: int | None = None) -> bool:
+    """Process one job. Returns False when the queue is empty or `limit` jobs are already being processed."""
+    job = claim_next(db, now, limit)
     if job is None:
         return False
     job_id, claimed, counted = job.id, job.runs, job.runs - job.free_runs
@@ -113,6 +125,7 @@ def run_once(db: Session, pipeline: Pipeline, now: datetime | None = None) -> bo
             status=AssessmentStatus.QUEUED,
             error=str(exc)[:500],
             free_runs=Assessment.free_runs + 1,
+            waiting=True,
             next_run_at=(now or _now()) + exc.delay,
         )
     except PipelineTransient as exc:
@@ -136,7 +149,7 @@ def _write(db: Session, job_id: uuid.UUID, claimed: int, **values: Any) -> bool:
             Assessment.runs == claimed,
             Assessment.status == AssessmentStatus.PROCESSING,
         )
-        .values(locked_at=None, **values)
+        .values(**{"locked_at": None, "waiting": False, **values})
     )
     if done.rowcount == 0:
         log.warning("assessment %s: dropped the outcome of stale run %s", job_id, claimed)

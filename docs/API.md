@@ -153,8 +153,9 @@ assessment; `en-US` when left out).
 The same `reference_id` with the same text, locale and file returns the same object and charges nothing. With another
 text, locale or file it is 409: a new recording or a changed text needs a new `reference_id`.
 
-429 `detail`: `tenant_quota_exceeded`, or `too_many_failed_references` = 10 of your recordings failed with `no_speech` or
-`does_not_match` within the last hour (nobody is charged for them, so they are limited): try again later. The seconds of speech come from the tenant pool and from no student; while it is
+429 `detail`: `tenant_quota_exceeded`, or `too_many_references`: 10 of your recordings are being
+worked on or failed within the last hour for what is in them (nobody is charged for those, so they are limited). `Retry-After`
+says how many seconds to wait. The seconds of speech come from the tenant pool and from no student; while it is
 processed it holds 30 s of the pool, like an attempt. A failed recording is never charged.
 
 <!-- answer: POST /v1/references 202 -->

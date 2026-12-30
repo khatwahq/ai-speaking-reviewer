@@ -1,6 +1,7 @@
 """A teacher's recording of a text: when each word starts and ends (docs/PRONUNCIATION.md, section 1)."""
 
 import hashlib
+import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
@@ -19,9 +20,32 @@ from speaking_reviewer.providers.audio import MAX_SECONDS, AudioError, AudioTooL
 from speaking_reviewer.storage import get_storage
 
 router = APIRouter(prefix="/v1", tags=["references"])
-# A recording that fails for what is in it is paid by Khatwa, not by the client: so many an hour, then a pause.
+# A recording that fails for what is in it is paid by Khatwa, not by the client: so many an hour, then a pause. One that
+# is not finished may still fail, so it takes a place too: otherwise a burst would pass before the first failure.
 MAX_USELESS = 10
+USELESS = ("no_speech", "does_not_match", word_times.NONE_PLACED)
 USELESS_FOR = timedelta(hours=1)
+OPEN_WAIT_SECONDS = 60  # nothing failed, but ten are being worked on
+
+
+def _seconds_to_wait(db: Session, tenant_id: uuid.UUID) -> int:
+    """0 when this client may send another recording now. Ask it under the tenant's lock."""
+    now = datetime.now(UTC)
+    mine = Reference.tenant_id == tenant_id
+    unfinished = Reference.status.in_((AssessmentStatus.QUEUED, AssessmentStatus.PROCESSING))
+    failed = select(Reference.completed_at).where(
+        mine,
+        Reference.status == AssessmentStatus.FAILED,
+        Reference.error.in_(USELESS),
+        Reference.completed_at > now - USELESS_FOR,
+    )
+    ends = [at + USELESS_FOR for at in db.scalars(failed.order_by(Reference.completed_at))]
+    too_many = len(ends) + db.scalar(select(func.count()).where(mine, unfinished)) - MAX_USELESS
+    if too_many < 0:
+        return 0
+    if too_many >= len(ends):  # the failures alone do not explain it: some must be finished first
+        return OPEN_WAIT_SECONDS
+    return max(math.ceil((ends[too_many] - now).total_seconds()), 1)
 
 
 class WordTime(BaseModel):
@@ -67,7 +91,7 @@ def _out(r: Reference) -> ReferenceOut:
     status_code=202,
     responses={
         409: {"description": "reference_id was already used with another text, locale or recording"},
-        429: {"description": "tenant_quota_exceeded, or too_many_failed_references"},
+        429: {"description": "tenant_quota_exceeded, or too_many_references"},
     },
 )
 def submit_reference(  # sync, like the submission of an assessment
@@ -102,14 +126,8 @@ def submit_reference(  # sync, like the submission of an assessment
         ledger.check(db, tenant, None, 1)
     except ledger.QuotaError as exc:
         raise HTTPException(429, exc.code) from None
-    useless = select(func.count()).where(
-        Reference.tenant_id == tenant.id,
-        Reference.status == AssessmentStatus.FAILED,
-        Reference.error.in_(("no_speech", "does_not_match")),
-        Reference.completed_at > datetime.now(UTC) - USELESS_FOR,
-    )
-    if db.scalar(useless) >= MAX_USELESS:
-        raise HTTPException(429, "too_many_failed_references", headers={"Retry-After": "3600"})
+    if wait := _seconds_to_wait(db, tenant.id):
+        raise HTTPException(429, "too_many_references", headers={"Retry-After": str(wait)})
     row_id = uuid.uuid4()
     path, digest = get_storage().save(tenant.id, row_id, data, "wav")
     row = Reference(

@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     heartbeat_file: str = "/tmp/worker-heartbeat"  # noqa: S108  (the worker touches it; the container healthcheck reads it)
     audio_dir: str = "./data/audio"
     max_upload_bytes: int = 2 * 1024 * 1024  # 30 s of 16 kHz mono PCM16 is about 1 MB
+    # paused: recordings are accepted and wait, none is marked or paid. Normally changed on the panel (runtime.py).
+    service_state: Literal["on", "paused"] = "on"
+    service_message: str = ""  # what students read meanwhile
     provider: str = "azure"  # 'azure' | 'stub'
     azure_speech_key: str = ""
     azure_speech_region: str = ""

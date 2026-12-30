@@ -21,11 +21,16 @@ ERROR_SECONDS = 5.0
 def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
     """Process jobs until `stop` is set; the job in hand is always finished first."""
     heartbeat = Path(get_settings().heartbeat_file)
+    was_paused = False
     while not stop.is_set():
         heartbeat.touch()  # the container healthcheck: a worker stuck for minutes stops touching it
         sessions = get_session()
         try:
-            busy = jobs.run_once(next(sessions), pipeline)
+            paused = runtime.current().service_state == "paused"
+            if paused != was_paused:
+                log.warning("worker: %s", "paused by the settings, recordings wait" if paused else "going on")
+                was_paused = paused
+            busy = not paused and jobs.run_once(next(sessions), pipeline)
         except Exception:  # database down and the like: the lease returns an interrupted job to the queue
             log.exception("worker: job loop failed")
             stop.wait(ERROR_SECONDS)

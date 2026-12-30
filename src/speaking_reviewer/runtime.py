@@ -6,6 +6,7 @@ newest row is the state and the table is the history. Read at the start of every
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -20,6 +21,7 @@ from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.feedback.deepseek import FeedbackError
 from speaking_reviewer.feedback.service import BUILDERS
+from speaking_reviewer.feedback.voice import is_mostly_arabic
 from speaking_reviewer.models import SettingVersion
 
 log = logging.getLogger(__name__)
@@ -52,6 +54,7 @@ class Spec:
     check: Callable[[Any], str | None]
     use: Callable[[Any], dict[str, Any]]  # the fields of Settings it replaces
     configured: Callable[[Any, Settings], bool] = lambda value, s: True
+    safe: Any = None  # used instead of the default when the stored value is not valid and there is no last good one
     owner_only: bool = False
     unit: str | None = None
     min: int | None = None
@@ -76,6 +79,22 @@ def _check_model(value: Any) -> str | None:
     if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*", value):
         return "wrong_type"
     return "too_long" if len(value) > 100 else None
+
+
+def _check_message(value: Any) -> str | None:
+    if not isinstance(value, str) or any(unicodedata.category(c) in ("Cc", "Cs") for c in value):
+        return "wrong_type"
+    if not value.strip():
+        return "required"
+    if len(value) > 200:
+        return "too_long"
+    return None if is_mostly_arabic(value) else "not_arabic"
+
+
+def _check_state(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return "wrong_type"
+    return None if value in ("on", "paused") else "not_a_choice"
 
 
 def _check_tier(value: Any) -> str | None:
@@ -123,6 +142,22 @@ def _model(provider: str) -> Spec:
 
 
 SPECS: dict[str, Spec] = {
+    "service.state": Spec(
+        type="choice",
+        default=lambda s: s.service_state,
+        check=_check_state,
+        use=lambda v: {"service_state": v},
+        safe="paused",  # someone meant to say something about paying, and we cannot read it
+        choices=("on", "paused"),
+    ),
+    "service.message": Spec(
+        type="text",
+        default=lambda s: s.service_message,
+        check=_check_message,
+        use=lambda v: {"service_message": v},
+        unit="characters",
+        max=200,
+    ),
     "feedback.chain": Spec(  # an empty list = only our template
         type="list",
         default=_chain,
@@ -211,10 +246,10 @@ def read(db: Session, env: Settings | None = None) -> Runtime:
             if (row.version, name) not in _alerted:
                 _alerted.add((row.version, name))
                 log.critical("OPS_ALERT setting %s in version %s cannot be used: %s", name, row.version, code)
-            if name not in _last_good:
+            if name not in _last_good and spec.safe is None:
                 values[name] = spec.default(env)
                 continue
-            value = _last_good[name]
+            value = _last_good.get(name, spec.safe)
         _last_good[name] = values[name] = value
         from_panel.add(name)
         used |= spec.use(value)
@@ -285,6 +320,9 @@ def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, 
     now = read(db, env)
     if version != now.version:
         raise Refused("stale_version", [])
+    after_it = now.values | {n: SPECS[n].default(env) if v is None else v for n, v in changes.items()}
+    if after_it["service.state"] == "paused" and not after_it["service.message"]:
+        raise NotValid({"service.message": "required"})
     new_models = _new_models(changes, now, env)
     # A new model at the old model's prices would show a wrong cost from the first recording on.
     prices = [f"feedback.{p}.{price}" for p in new_models for price in PRICES[p]]

@@ -40,6 +40,7 @@ class Recorder(httpx.BaseTransport):
     """Passes Azure's calls through and keeps the last answer."""
 
     def __init__(self, inner: httpx.BaseTransport | None = None) -> None:
+        self.given = inner
         self.inner = inner or httpx.HTTPTransport()
         self.last: httpx.Response | None = None
 
@@ -128,19 +129,19 @@ def _azure_problem(s: Settings, wav: bytes, text: str, exc: ProviderError, seen:
         )
     if status in (401, 403):  # the key itself was fine a moment ago: does it work without the pronunciation scoring?
         free = s.azure_speech_tier != "S0"
-        plain = seen.inner.handle_request(
-            httpx.Request(
-                "POST",
-                f"https://{s.azure_speech_region}.stt.speech.microsoft.com/speech/recognition/conversation/"
-                "cognitiveservices/v1?language=en-US&format=detailed",
-                headers={
-                    "Ocp-Apim-Subscription-Key": s.azure_speech_key_free if free else s.azure_speech_key,
-                    "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
-                },
-                content=prepare_audio(wav)[0],
-            )
+        url = (
+            f"https://{s.azure_speech_region}.stt.speech.microsoft.com/speech/recognition/conversation/"
+            "cognitiveservices/v1?language=en-US&format=detailed"
         )
-        plain.read()
+        headers = {
+            "Ocp-Apim-Subscription-Key": s.azure_speech_key_free if free else s.azure_speech_key,
+            "Content-Type": "audio/wav; codecs=audio/pcm; samplerate=16000",
+        }
+        try:
+            with httpx.Client(timeout=20, transport=seen.given) as http:
+                plain = http.post(url, headers=headers, content=prepare_audio(wav)[0])
+        except httpx.HTTPError as problem:
+            return f"HTTP {status}, and asking Azure again failed ({type(problem).__name__}). Run this again."
         if plain.status_code == 200:
             return (
                 "the key works for plain speech but not for pronunciation scoring: this tier does not allow it. "

@@ -123,3 +123,15 @@ def test_it_needs_nothing_that_v1_0_1_does_not_have():
     }
     later = {"runtime", "rhythm", "rhythm_marks", "word_times"}
     assert not {name.rsplit(".", 1)[-1] for name in used} & later
+
+
+def test_a_second_question_without_an_answer_is_no_crash():
+    def handler(request):
+        if "issueToken" in request.url.path:
+            return httpx.Response(200)
+        if "Pronunciation-Assessment" in request.headers:
+            return httpx.Response(403, json={})
+        raise httpx.ReadTimeout("slow")
+
+    ok, text = attempt(httpx.MockTransport(handler))
+    assert not ok and "asking Azure again failed (ReadTimeout)" in text

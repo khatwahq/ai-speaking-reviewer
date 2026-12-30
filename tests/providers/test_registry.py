@@ -46,23 +46,35 @@ def test_the_address_and_the_waits_can_be_changed_without_new_code():
     p = get_provider(settings=Settings(_env_file=None, **base))
     assert p.url.startswith("https://westeurope.stt.speech.microsoft.com/speech/recognition/") and p.timeout == 30
     address = "https://my-speech.cognitiveservices.azure.com/stt/v1"
-    base |= {"azure_speech_endpoint": address, "azure_timeout_seconds": 50, "feedback_timeout_seconds": 15}
+    base |= {"azure_speech_endpoint": address, "azure_timeout_seconds": 40, "feedback_timeout_seconds": 12}
     changed = Settings(_env_file=None, **base)
     p = get_provider(settings=changed)
-    assert (p.url, p.timeout) == (address, 50)
-    assert AnthropicFeedbackClient.from_settings(changed)._sdk.timeout == 15
-    assert DeepSeekFeedbackClient.from_settings(changed)._timeout == 15
+    assert (p.url, p.timeout) == (address, 40)
+    assert AnthropicFeedbackClient.from_settings(changed)._sdk.timeout == 12
+    assert DeepSeekFeedbackClient.from_settings(changed)._timeout == 12
 
 
 @pytest.mark.parametrize(
-    "address", ["http://x.azure.com/", "https://x.azure.com.evil.example/", "https://evilazure.com/", "x.azure.com"]
+    "address",
+    [
+        "http://x.azure.com/",
+        "https://x.azure.com.evil.example/",
+        "https://evilazure.com/",
+        "x.azure.com",
+        "https://x.cloudapp.azure.com/",
+        "https://x.westeurope.cloudapp.azure.com/",
+        "https://x.blob.core.windows.net/",
+        "https://u@x.stt.speech.microsoft.com/",
+        "https://x.stt.speech.microsoft.com:8443/",
+        "https://x.stt.speech.microsoft.com.evil.example/",
+    ],
 )
 def test_the_key_goes_to_microsoft_only(address):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, azure_speech_endpoint=address)
 
 
-@pytest.mark.parametrize("wrong", [{"azure_timeout_seconds": 61}, {"feedback_timeout_seconds": 21}])
+@pytest.mark.parametrize("wrong", [{"azure_timeout_seconds": 41}, {"feedback_timeout_seconds": 13}])
 def test_a_wait_that_would_outlast_the_lease_is_refused(wrong):
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **wrong)

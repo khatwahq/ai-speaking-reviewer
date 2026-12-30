@@ -8,6 +8,7 @@ from pathlib import Path
 from speaking_reviewer import balances, health, jobs, runtime, uncharged
 from speaking_reviewer.config import get_settings
 from speaking_reviewer.db import get_session
+from speaking_reviewer.models import Reference
 from speaking_reviewer.pipeline import AssessmentPipeline
 from speaking_reviewer.providers import ProviderInUse
 from speaking_reviewer.storage import get_storage
@@ -18,8 +19,10 @@ IDLE_SECONDS = 1.0
 ERROR_SECONDS = 5.0
 
 
-def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
-    """Process jobs until `stop` is set; the job in hand is always finished first."""
+def run(pipeline: jobs.Pipeline, stop: threading.Event, references: jobs.Pipeline | None = None) -> None:
+    """Process jobs until `stop` is set; the job in hand is always finished first.
+
+    `references` takes the teachers' recordings, each only when no student's recording is due."""
     heartbeat = Path(get_settings().heartbeat_file)
     was_paused = False
     while not stop.is_set():
@@ -31,7 +34,12 @@ def run(pipeline: jobs.Pipeline, stop: threading.Event) -> None:
             if paused != was_paused:
                 log.warning("worker: %s", "paused by the settings, recordings wait" if paused else "going on")
                 was_paused = paused
-            busy = not paused and jobs.run_once(next(sessions), pipeline, limit=settings.service_concurrency)
+            busy = False
+            if not paused:
+                db, limit = next(sessions), settings.service_concurrency
+                busy = jobs.run_once(db, pipeline, limit=limit)
+                if not busy and references is not None:
+                    busy = jobs.run_once(db, references, limit=limit, model=Reference)
         except Exception:  # database down and the like: the lease returns an interrupted job to the queue
             log.exception("worker: job loop failed")
             stop.wait(ERROR_SECONDS)
@@ -61,7 +69,7 @@ def main() -> None:
         signal.signal(signum, lambda *_: stop.set())
     log.info("worker started (provider %s)", pipeline.provider.name)
     threading.Thread(target=balances.keep_reading, args=(stop,), name="balances", daemon=True).start()
-    run(pipeline, stop)
+    run(pipeline, stop, pipeline.reference)
     log.info("worker stopped")
 
 

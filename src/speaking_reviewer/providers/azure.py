@@ -16,6 +16,7 @@ from speaking_reviewer.providers.base import (
     PhonemeResult,
     ProviderAuthError,
     ProviderError,
+    ProviderNoSpeechError,
     ProviderPermanentError,
     ProviderTransientError,
     ProviderWaitError,
@@ -200,7 +201,7 @@ class AzurePronunciationProvider:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
-                raise ProviderPermanentError(f"azure could not recognize speech: {status}")
+                raise ProviderNoSpeechError(f"azure could not recognize speech: {status}")
             raise ProviderPermanentError(f"azure recognition failed: {status}", "bad_reply")
         nbest = data.get("NBest") or []
         if not nbest:

@@ -194,3 +194,10 @@ def test_the_limits_and_the_share_are_settings(client, tenant, db, monkeypatch):
     get_settings.cache_clear()
     r = mark(client, tenant, db, rhythm={"marks": [{"after": 0, "mark": "short_pause"}], "count_in_fluency": True})
     assert (r["rhythm"][0]["status"], r["scores"]["fluency"]) == ("missed", 60)
+
+
+def test_no_note_when_the_provider_counts_the_words_differently(client, tenant, db):
+    """Azure says "red", "fox"; the text has one word there, so number 1 would be another word for the teacher."""
+    note = {"index": 0, "hint": "RED"}
+    r = mark(client, tenant, db, rhythm={"notes": [note]}, text="Red-fox runs away.")
+    assert [(e["word"], e["note"]) for e in r["word_errors"]] == [("red", None)] and r["rhythm"] is None

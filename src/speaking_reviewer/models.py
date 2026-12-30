@@ -173,7 +173,8 @@ class MinuteGrant(Base):
 
 
 class UsageEntry(Base):
-    """The usage ledger: one row per assessed attempt. Unique (tenant, idempotency_key) means one charge only.
+    """The usage ledger: one row per assessed attempt, and one per teacher's recording (kind "reference", no student).
+    Unique (tenant, idempotency_key) means one charge only.
 
     Append only: a database trigger refuses UPDATE, DELETE and TRUNCATE. To correct a client's minutes, add a grant."""
 
@@ -188,12 +189,17 @@ class UsageEntry(Base):
             "AND feedback_tokens_cached >= 0 AND feedback_tokens_out >= 0",
             name="ck_ledger_parts_not_negative",
         ),
+        CheckConstraint(
+            "kind IN ('attempt', 'reference') AND (kind = 'reference') = (student_ref IS NULL)", name="ck_ledger_kind"
+        ),
         Index("ix_ledger_cycle", "tenant_id", "cycle_start", "student_ref"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
-    student_ref: Mapped[str] = mapped_column(String(128))
+    # Reports of students and attempts count "attempt" only; minutes and costs count every row.
+    kind: Mapped[str] = mapped_column(String(16), default="attempt", server_default="attempt")
+    student_ref: Mapped[str | None] = mapped_column(String(128))  # NULL for a reference
     idempotency_key: Mapped[str] = mapped_column(String(128))
     cycle_start: Mapped[date] = mapped_column(Date)
     billed_ms: Mapped[int] = mapped_column(BigInteger)  # assessed (trimmed) audio only
@@ -370,3 +376,52 @@ class Assessment(Base):
     error: Mapped[str] = mapped_column(String(500), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    label = "assessment"  # for the log
+
+    @property
+    def ledger_key(self) -> str:
+        return self.attempt_id
+
+
+class Reference(Base):
+    """A teacher's recording of a text and its job state: a queue like Assessment, served after it (jobs.py)."""
+
+    __tablename__ = "pronunciation_references"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "reference_id"),
+        Index("ix_reference_queue", "status", "next_run_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
+    reference_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[AssessmentStatus] = mapped_column(
+        Enum(AssessmentStatus, native_enum=False), default=AssessmentStatus.QUEUED
+    )
+    reference_text: Mapped[str] = mapped_column(Text)
+    locale: Mapped[str] = mapped_column(String(16))
+    audio_path: Mapped[str] = mapped_column(String(300))
+    audio_bytes: Mapped[int] = mapped_column(BigInteger)
+    audio_sha256: Mapped[str] = mapped_column(String(64))
+    audio_ms: Mapped[int] = mapped_column(BigInteger)  # of the file as it was sent
+    # The job state: the same columns as in Assessment, with the same meaning.
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    free_runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    waiting: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    label = "reference"
+
+    @property
+    def student_ref(self) -> None:
+        """The client's pool pays, no student."""
+
+    @property
+    def ledger_key(self) -> str:
+        return f"reference/{self.id}"  # an attempt_id has no "/", so the two never meet in the ledger

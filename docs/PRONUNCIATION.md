@@ -1,6 +1,7 @@
 # Correct pronunciation and rhythm: the contract
 
-**A proposal, not built yet** (owner's request, 27 Dec; screens 66 to 69). A teacher may add three things to a Speaking
+**Section 1 (the teacher's recording) is built**; sections 2 and 3 are a proposal, not built yet (owner's request,
+27 Dec; screens 66 to 69). A teacher may add three things to a Speaking
 question: a recording of the sentence read well, marks for pauses and links, and notes on how a word is said. All are
 optional and off by default: a question without them works exactly as today, and costs the same.
 
@@ -25,6 +26,8 @@ Today `word_errors[].index` counts the words as Azure returns them. For almost e
 word that Azure splits (`well-known`) it is not. The build changes it to this rule for every new result.
 
 ## 1. The teacher's recording: `POST /v1/references` (multipart) -> 202
+**Built.** [API.md](API.md) says how it behaves in detail.
+
 Fields: `audio` (the same rules as a student's recording: WAV PCM16, 16 kHz, mono, at most 2 MiB and 30 s of speech),
 `reference_id` (your idempotency key, 1 to 128 characters: a new recording or a changed text needs a new one),
 `reference_text`, `locale`. The LMS converts an uploaded MP3 or M4A in the browser, as it does for students.

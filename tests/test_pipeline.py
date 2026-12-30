@@ -211,7 +211,7 @@ def test_word_positions_skip_insertions():
 
     words = (WordResult("a", 90, "None"), WordResult("b", 10, "UnexpectedBreak"), WordResult("c", 10, "Omission"))
     result = AssessmentResult(1, 1, 1, "", words, 1, "fake", 0)
-    assert [(e.word, i) for e, i in word_errors(result)] == [("c", 2)]
+    assert [(e.word, i) for e, i, _ in word_errors("a b c", result)] == [("c", 2)]
 
 
 def test_anthropic_attempt_fills_the_generic_columns_and_not_the_deepseek_ones(client, tenant, db):

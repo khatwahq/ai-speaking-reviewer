@@ -108,7 +108,7 @@ Before that (here just submitted):
 | Field | Content |
 | --- | --- |
 | `scores` | `{accuracy, fluency, completeness, overall, prosody}`, each 0 to 100. `prosody` (intonation, stress, rhythm) is `null` unless Khatwa turned it on for your account and the locale is `en-US`; when it is scored, `overall` counts it too, so do not compare `overall` before and after the switch |
-| `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
+| `word_errors` | list of `{word, type, index, explanation, note}`; `index` is the word of `reference_text`, counted from 0 between white space (`well-known` is one word, also when two pieces of it are listed); `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
 | `evaluation` | short Egyptian-Arabic text for the student, at most 480 characters, the same voice whichever AI wrote it ([KHATWA_VOICE.md](KHATWA_VOICE.md)) |
 | `transcript` | what was heard; returned to you only, never sent to the text model |
 | `notice` | `null`, or one Arabic sentence for the student while Khatwa has paused the service: the recording is safe and waits. It can stand beside `queued` and `under_review`; show it instead of your own "under review" text |
@@ -118,7 +118,7 @@ Before that (here just submitted):
 | `rhythm_score` | 0 to 100: the share of judged places that are `matched` (the last word is never counted), or `null` |
 | `rhythm_error` | empty, or why the teacher's marks were not used (a code of `POST /v1/rhythm/check`) |
 | `fluency_without_rhythm` | `null`, or the fluency before the pauses were counted in. Only when the teacher sent `count_in_fluency: true` and something could be judged; `scores.fluency` is then half fluency, half `rhythm_score`. `overall` never changes |
-| `word_errors[].note` | the teacher's note on that word, as it was sent, or `null`; always `null` when the provider split or joined words of the text, because the numbers would not fit |
+| `word_errors[].note` | the teacher's note on that word, as it was sent, or `null`; also `null` when it is not certain which word of the text was meant |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |
 
 ### `POST /v1/rhythm/check`

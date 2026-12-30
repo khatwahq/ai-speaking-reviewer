@@ -30,22 +30,19 @@ from speaking_reviewer.providers import (
 )
 from speaking_reviewer.providers.audio import AudioError, cut_from_start_ms
 from speaking_reviewer.storage import AudioStorage
-from speaking_reviewer.word_times import place, same_text
+from speaking_reviewer.word_times import number, place, same_text
 
 ERROR_TYPES = {"mispronunciation", "omission", "insertion"}
 
 
-def word_errors(result: AssessmentResult) -> list[tuple[WordError, int]]:
-    """(error, index): the 0-based position among the reference words; an inserted word points at the next one."""
-    errors = []
-    index = 0
-    for word in result.words:
-        kind = word.error_type.lower()
-        if kind in ERROR_TYPES:
-            errors.append((WordError(word.word, kind, word.accuracy), index))
-        if kind != "insertion":
-            index += 1
-    return errors
+def word_errors(reference_text: str, result: AssessmentResult) -> list[tuple[WordError, int, bool]]:
+    """(error, index, certain): the 0-based word of the text, by our own count; an inserted word points at the next."""
+    numbers = number(reference_text, result.words)
+    return [
+        (WordError(word.word, word.error_type.lower(), word.accuracy), index, certain)
+        for word, (index, certain) in zip(result.words, numbers, strict=True)
+        if word.error_type.lower() in ERROR_TYPES
+    ]
 
 
 def _score(value: float) -> int:
@@ -178,7 +175,7 @@ class AssessmentPipeline:
     def __call__(self, job: Assessment) -> jobs.Outcome:
         settings = self.settings()  # before anything is paid, and the same until this recording is done
         result = self._hear(settings, job.audio_path, job.reference_text, job.language, job.prosody)
-        errors = word_errors(result)
+        errors = word_errors(job.reference_text, result)
         feedback = generate_feedback(
             FeedbackInput(
                 accuracy=result.accuracy,
@@ -187,7 +184,7 @@ class AssessmentPipeline:
                 transcript=result.transcript,
                 reference_text=job.reference_text,
                 target_language=language_name(job.language),
-                word_errors=[e for e, _ in errors],
+                word_errors=[e for e, *_ in errors],
                 max_characters=settings.feedback_max_characters,
                 explained_words=settings.feedback_explained_words,
             ),
@@ -202,10 +199,7 @@ class AssessmentPipeline:
         pauses = rhythm.assess(
             job.reference_text, result.words, teacher.get("marks"), settings.rhythm_short_ms, settings.rhythm_long_ms
         )
-        # A note on the wrong word is worse than none: only when the provider counts the words as the teacher did.
-        counted = sum(w.error_type.lower() != "insertion" for w in result.words)
-        same_count = counted == len(rhythm.words(job.reference_text))
-        notes = {n["index"]: n for n in teacher.get("notes", [])} if same_count else {}
+        notes = {n["index"]: n for n in teacher.get("notes", [])}
         return jobs.Outcome(
             result={
                 "scores": scores(result),
@@ -215,9 +209,9 @@ class AssessmentPipeline:
                         "type": e.error_type,
                         "index": i,
                         "explanation": feedback.explanations.get(n),
-                        "note": None if e.error_type == "insertion" else notes.get(i),
+                        "note": notes.get(i) if certain and e.error_type != "insertion" else None,
                     }
-                    for n, (e, i) in enumerate(errors)
+                    for n, (e, i, certain) in enumerate(errors)
                 ],
                 "evaluation": feedback.text,
                 "voice": {"version": VERSION, "source": feedback.source},  # kept with the result, not in the API

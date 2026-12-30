@@ -36,6 +36,10 @@ class ProviderPermanentError(ProviderError):
     """Bad audio or missing config: retrying will not help."""
 
 
+class ProviderNoSpeechError(ProviderPermanentError):
+    """The provider listened and recognised no speech."""
+
+
 @dataclass(frozen=True)
 class PhonemeResult:
     phoneme: str
@@ -48,6 +52,9 @@ class WordResult:
     accuracy: float
     error_type: str  # "None", "Mispronunciation", "Omission", "Insertion", ...
     phonemes: tuple[PhonemeResult, ...] = ()
+    start_ms: int | None = None  # in the clip that was sent; None = the provider did not say
+    duration_ms: int | None = None
+    heard_break: str | None = None  # "unexpected" / "missing": the provider's own pause verdict, with prosody only
 
     @property
     def phoneme_errors(self) -> tuple[PhonemeResult, ...]:

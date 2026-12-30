@@ -20,7 +20,8 @@ from speaking_reviewer import health, uncharged
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.db import get_session
 from speaking_reviewer.feedback.deepseek import FeedbackError
-from speaking_reviewer.feedback.service import BUILDERS
+from speaking_reviewer.feedback.models import FeedbackInput, WordError
+from speaking_reviewer.feedback.service import BUILDERS, in_our_voice
 from speaking_reviewer.feedback.voice import is_mostly_arabic
 from speaking_reviewer.models import SettingVersion
 
@@ -284,8 +285,17 @@ def _new_models(changes: dict[str, Any], now: Runtime, env: Settings) -> list[st
     return out
 
 
-def _try_models(db: Session, providers: list[str], changes: dict[str, Any], now: Runtime, env: Settings) -> None:
-    """One smallest real call to each new model. Paid by us, so counted and limited."""
+# A made-up reading, and not one of the prompt's examples: a model could repeat those.
+SAMPLE = FeedbackInput(
+    72, 65, 90, "she sell fresh bread", "She sells fresh bread.", [WordError("sells", "mispronunciation", 41)]
+)
+
+
+def _try_models(
+    db: Session, providers: list[str], changes: dict[str, Any], now: Runtime, env: Settings, whole_answer: bool
+) -> None:
+    """One real call to each new model: the smallest one, or a whole feedback that must obey our voice. Paid by us, so
+    counted and limited."""
     providers = [p for p in providers if getattr(env, f"{p}_api_key")]
     if tired := [p for p in providers if not health.claim_model_check(db, p)]:
         raise Refused("too_many_checks", [f"feedback.{p}.model" for p in tired])
@@ -294,22 +304,37 @@ def _try_models(db: Session, providers: list[str], changes: dict[str, Any], now:
         used |= SPECS[name].use(SPECS[name].default(env) if value is None else value)
     settings = now.settings.model_copy(update=used)
 
-    def works(provider: str) -> bool:
+    def problem(provider: str) -> str | None:
+        client, code = BUILDERS[provider](settings), "model_not_working"
         try:
-            cost, ok = BUILDERS[provider](settings).ping(), True
+            if whole_answer:
+                answer = client.generate(SAMPLE)
+                code, cost = "answer_not_usable", answer.cost_micro_usd
+                in_our_voice(SAMPLE, answer)
+            else:
+                cost = client.ping()
+            code = None
         except FeedbackError as exc:
-            cost, ok = exc.cost_micro_usd, False
+            cost = exc.cost_micro_usd
         uncharged.record(provider, "model_check", cost)
-        return ok
+        return code
 
     if providers:
         with ThreadPoolExecutor(len(providers)) as pool:
-            results = list(pool.map(works, providers))
-        if broken := [f"feedback.{p}.model" for p, ok in zip(providers, results, strict=True) if not ok]:
-            raise Refused("model_not_working", broken)
+            found = dict(zip(providers, pool.map(problem, providers), strict=True))
+        for code in ("model_not_working", "answer_not_usable"):
+            if broken := [f"feedback.{p}.model" for p in providers if found[p] == code]:
+                raise Refused(code, broken)
 
 
-def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, env: Settings | None = None) -> Runtime:
+def change(
+    db: Session,
+    version: int,
+    changes: dict[str, Any],
+    changed_by: str,
+    env: Settings | None = None,
+    whole_answer: bool = False,
+) -> Runtime:
     """Save all of `changes` as the version after `version`, or nothing. None removes a change: .env counts again."""
     env = env or get_settings()
     errors = {}
@@ -324,7 +349,9 @@ def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, 
     if version != now.version:
         raise Refused("stale_version", [])
     after_it = now.values | {n: SPECS[n].default(env) if v is None else v for n, v in changes.items()}
-    if after_it["service.state"] == "paused" and not after_it["service.message"]:
+    # Only when this change is about the pause: a pause from .env without a message must not block every other setting.
+    about_pause = not changes.keys().isdisjoint({"service.state", "service.message"})
+    if about_pause and after_it["service.state"] == "paused" and not after_it["service.message"]:
         raise NotValid({"service.message": "required"})
     new_models = _new_models(changes, now, env)
     # A new model at the old model's prices would show a wrong cost from the first recording on.
@@ -338,7 +365,7 @@ def change(db: Session, version: int, changes: dict[str, Any], changed_by: str, 
     history = [{"name": n, "before": before.get(n), "after": v} for n, v in changes.items() if before.get(n) != v]
     if not history:
         return now
-    _try_models(db, new_models, changes, now, env)
+    _try_models(db, new_models, changes, now, env, whole_answer)
     db.add(SettingVersion(version=now.version + 1, changed_by=changed_by, changes=history, overrides=after))
     try:
         db.commit()

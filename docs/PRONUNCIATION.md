@@ -1,6 +1,7 @@
 # Correct pronunciation and rhythm: the contract
 
-**A proposal, not built yet** (owner's request, 27 Dec; screens 66 to 69). A teacher may add three things to a Speaking
+**Section 1 (the teacher's recording) is built**; sections 2 and 3 are a proposal, not built yet (owner's request,
+27 Dec; screens 66 to 69). A teacher may add three things to a Speaking
 question: a recording of the sentence read well, marks for pauses and links, and notes on how a word is said. All are
 optional and off by default: a question without them works exactly as today, and costs the same.
 
@@ -25,6 +26,8 @@ Today `word_errors[].index` counts the words as Azure returns them. For almost e
 word that Azure splits (`well-known`) it is not. The build changes it to this rule for every new result.
 
 ## 1. The teacher's recording: `POST /v1/references` (multipart) -> 202
+**Built.** [API.md](API.md) says how it behaves in detail.
+
 Fields: `audio` (the same rules as a student's recording: WAV PCM16, 16 kHz, mono, at most 2 MiB and 30 s of speech),
 `reference_id` (your idempotency key, 1 to 128 characters: a new recording or a changed text needs a new one),
 `reference_text`, `locale`. The LMS converts an uploaded MP3 or M4A in the browser, as it does for students.
@@ -121,7 +124,10 @@ They stand at the top level, beside `scores`. For the student of screen 68:
   ]
 }
 ```
-`rhythm` is `null` when no marks were sent or they were not valid.
+**As built** (30 Dec), after the owner's wish for pauses without marks too: `rhythm` always has one item per word, also with
+`azure_break`, and `rhythm_version` stands beside it ([API.md](API.md)). A place without a mark has `mark: null`; with the
+teacher's marks it has `status: null` and is not counted. Without marks, or when they are not valid, the punctuation of the
+text is used instead. `rhythm` is `null` only when the words could not be matched to the text.
 
 ### How a mark is judged
 We measure the silence between the end of one word and the start of the next, from the word times that Azure already
@@ -145,7 +151,7 @@ Only with `count_in_fluency: true`: `scores.fluency` becomes half Azure's fluenc
 setting), and `fluency_without_rhythm` keeps Azure's own number, so the change can always be seen and undone. With
 nothing judged, fluency stays as Azure gave it. `scores.overall` is never changed; the LMS does not use it for marks.
 
-**The feedback text** may name a pause the student missed, as on screen 68. The AI gets the missed marks, never the
+**Not built yet: the feedback text** may name a pause the student missed, as on screen 68. The AI gets the missed marks, never the
 teacher's notes or recording. This raises the voice version ([KHATWA_VOICE.md](KHATWA_VOICE.md)).
 
 ## Money and limits

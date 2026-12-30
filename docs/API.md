@@ -14,7 +14,9 @@ checked against the service by a test, field by field, so an example shows exact
 ### `POST /v1/assessments` (multipart) -> 202
 Fields: `audio` (WAV PCM16, 16 kHz, mono, at most 2 MiB), `student_ref`, `attempt_id` (your idempotency key: sending it
 again returns the same job and charges nothing), `reference_text` (1 to 2000 characters, with at least one letter or digit, else 422), `locale` (the language the question is assessed in; default `en-US`; see below),
-`criteria` (a JSON object as a string).
+`criteria` (a JSON object as a string), `rhythm` (optional: the teacher's marks and word notes as a JSON string, see [PRONUNCIATION.md](PRONUNCIATION.md)).
+Marks that are not valid never refuse a recording: it is marked without them and `rhythm_error` says why. Check them with
+`POST /v1/rhythm/check` before the teacher saves.
 
 **Locale.** `locale` is a BCP-47 code from `GET /v1/locales` (the 33 locales Azure supports for pronunciation
 assessment: English, French, German, Spanish and more). It is matched case-insensitively and stored in its canonical
@@ -52,7 +54,7 @@ There is no `result` wrapper. `POST /v1/assessments` answers with the same objec
   "locale": "en-US",
   "scores": {"accuracy": 70, "fluency": 80, "completeness": 67, "overall": 73, "prosody": null},
   "word_errors": [
-    {"word": "fox", "type": "mispronunciation", "index": 2, "explanation": "النطق مش واضح كفاية، اسمعها تاني وكرّرها بالراحة."}
+    {"word": "fox", "type": "mispronunciation", "index": 2, "explanation": "النطق مش واضح كفاية، اسمعها تاني وكرّرها بالراحة.", "note": null}
   ],
   "evaluation": "أحسنت! راجع نطق كلمة «fox» وكرّرها بصوت عالي.",
   "transcript": "The red fax.",
@@ -65,7 +67,9 @@ There is no `result` wrapper. `POST /v1/assessments` answers with the same objec
     {"index": 0, "mark": null, "status": "matched", "pause_ms": 30, "azure_break": null},
     {"index": 1, "mark": null, "status": "unexpected", "pause_ms": 620, "azure_break": null},
     {"index": 2, "mark": "end", "status": null, "pause_ms": null, "azure_break": null}
-  ]
+  ],
+  "rhythm_error": "",
+  "fluency_without_rhythm": null
 }
 ```
 
@@ -87,7 +91,9 @@ Before that (here just submitted):
   "notice": null,
   "rhythm_version": null,
   "rhythm_score": null,
-  "rhythm": null
+  "rhythm": null,
+  "rhythm_error": "",
+  "fluency_without_rhythm": null
 }
 ```
 
@@ -108,8 +114,27 @@ Before that (here just submitted):
 | `notice` | `null`, or one Arabic sentence for the student while Khatwa has paused the service: the recording is safe and waits. It can stand beside `queued` and `under_review`; show it instead of your own "under review" text |
 | `rhythm_version` | `1` when `rhythm` is given, else `null` |
 | `rhythm` | the student's pauses, one item per word of the text, numbered as in `word_errors`: `{index, mark, status, pause_ms, azure_break}`. `mark` is the pause the punctuation expects after the word (`short_pause` after `, ; :` or a dash, `end` after `. ! ?`, else `null`). `status`: `matched` = as expected; `missed` = expected, but under 200 ms; `unexpected` = 400 ms or more where none was expected; `null` = cannot say (the last word, a word beside it not read, something said in between, or a full stop that may not end a sentence: after a number, an initial or an abbreviation such as `U.S.`). `pause_ms` is the silence after the word. `azure_break` (`unexpected`, `missing`) is Azure's own verdict and only there with prosody. The whole list is `null` when the words could not be matched to the text, and on older results. **The limits are a first guess: do not show a student a mistake from them before real recordings have confirmed them** |
-| `rhythm_score` | 0 to 100: the share of judged places that are `matched`, or `null`. It changes no other score |
+| `rhythm`, with a teacher's marks | they replace the punctuation: `mark` is the teacher's (`short_pause`, `long_pause`, `link`, `end`) or `null`, and only marked places are judged. `long_pause` needs 400 ms, `link` is `unexpected` from 200 ms on. The last word's `end` is `matched` when the word was read; it is shown and never counted |
+| `rhythm_score` | 0 to 100: the share of judged places that are `matched` (the last word is never counted), or `null` |
+| `rhythm_error` | empty, or why the teacher's marks were not used (a code of `POST /v1/rhythm/check`) |
+| `fluency_without_rhythm` | `null`, or the fluency before the pauses were counted in. Only when the teacher sent `count_in_fluency: true` and something could be judged; `scores.fluency` is then half fluency, half `rhythm_score`. `overall` never changes |
+| `word_errors[].note` | the teacher's note on that word, as it was sent, or `null`; always `null` when the provider split or joined words of the text, because the numbers would not fit |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |
+
+### `POST /v1/rhythm/check`
+Body `{reference_text, rhythm}`, with `rhythm` as an object. For the teacher's editor: free, calls nobody, stores nothing.
+
+<!-- answer: POST /v1/rhythm/check 200 -->
+```json
+{
+  "words": ["I", "would", "like", "two,", "please."],
+  "errors": [{"path": "marks[0].after", "code": "no_such_word"}]
+}
+```
+
+`words` are numbered from 0; every `index` and `after` means these. `errors` is empty when the marks can be saved. Codes:
+`no_such_word`, `repeated`, `unknown_mark`, `only_end_here` (after the last word only `end`), `empty_note`, `too_long`,
+`syllables_do_not_match`, `no_such_syllable`, `wrong_type`, `too_big` (over 32 KiB).
 
 ### `GET /v1/assessments/{id}/audio`
 The recording, streamed as `audio/wav` (`Cache-Control: private, no-store`; range requests work). Every request is

@@ -124,7 +124,10 @@ They stand at the top level, beside `scores`. For the student of screen 68:
   ]
 }
 ```
-`rhythm` is `null` when no marks were sent or they were not valid.
+**As built** (30 Dec), after the owner's wish for pauses without marks too: `rhythm` always has one item per word, also with
+`azure_break`, and `rhythm_version` stands beside it ([API.md](API.md)). A place without a mark has `mark: null`; with the
+teacher's marks it has `status: null` and is not counted. Without marks, or when they are not valid, the punctuation of the
+text is used instead. `rhythm` is `null` only when the words could not be matched to the text.
 
 ### How a mark is judged
 We measure the silence between the end of one word and the start of the next, from the word times that Azure already
@@ -148,7 +151,7 @@ Only with `count_in_fluency: true`: `scores.fluency` becomes half Azure's fluenc
 setting), and `fluency_without_rhythm` keeps Azure's own number, so the change can always be seen and undone. With
 nothing judged, fluency stays as Azure gave it. `scores.overall` is never changed; the LMS does not use it for marks.
 
-**The feedback text** may name a pause the student missed, as on screen 68. The AI gets the missed marks, never the
+**Not built yet: the feedback text** may name a pause the student missed, as on screen 68. The AI gets the missed marks, never the
 teacher's notes or recording. This raises the voice version ([KHATWA_VOICE.md](KHATWA_VOICE.md)).
 
 ## Money and limits

@@ -359,6 +359,8 @@ class Assessment(Base):
     # Decided at submission (tenant setting + locale), so a retry is assessed and charged the same way.
     prosody: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     criteria: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    # The teacher's marks and word notes, or {"error": code} when they could not be used (rhythm_marks.py).
+    rhythm: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     # Recording metadata (the file itself lives in audio storage under audio_path).
     audio_path: Mapped[str] = mapped_column(String(300))
     audio_bytes: Mapped[int] = mapped_column(BigInteger)

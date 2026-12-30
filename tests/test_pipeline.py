@@ -71,9 +71,9 @@ def test_submit_to_result_and_one_charge(client, tenant, db):
     assert body["scores"] == {"accuracy": 70, "fluency": 80, "completeness": 67, "overall": 73, "prosody": None}
     assert all(e.pop("explanation") for e in body["word_errors"])  # one Arabic sentence per wrong word (generic here)
     assert body["word_errors"] == [
-        {"word": "um", "type": "insertion", "index": 1},
-        {"word": "red", "type": "omission", "index": 1},
-        {"word": "fox", "type": "mispronunciation", "index": 2},
+        {"word": "um", "type": "insertion", "index": 1, "note": None},
+        {"word": "red", "type": "omission", "index": 1, "note": None},
+        {"word": "fox", "type": "mispronunciation", "index": 2, "note": None},
     ]
     assert SUMMARY in body["evaluation"] and body["transcript"] == "The um fox."
     assert sent[0] < len(SPEECH)  # trimmed once, by the provider

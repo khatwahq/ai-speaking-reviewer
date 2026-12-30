@@ -68,6 +68,15 @@ def scores(result: AssessmentResult) -> dict[str, int | None]:
 log = logging.getLogger(__name__)
 
 
+def _count_pauses(result: AssessmentResult, pauses: dict | None, settings: Settings) -> dict:
+    """Fluency as this teacher wants it, with the provider's own beside it. Nothing judged: nothing changes."""
+    if not pauses or pauses["rhythm_score"] is None:
+        return {}
+    given, share = scores(result), settings.rhythm_fluency_percent
+    mixed = _score((given["fluency"] * (100 - share) + pauses["rhythm_score"] * share) / 100)
+    return {"scores": given | {"fluency": mixed}, "fluency_without_rhythm": given["fluency"]}
+
+
 def _paid_name(provider: str) -> str:
     return "azure_speech" if provider == "azure" else provider
 
@@ -189,17 +198,32 @@ class AssessmentPipeline:
         )
         paid = feedback.provider or feedback.source
         ds = paid == "deepseek"  # the old deepseek_* columns keep meaning "DeepSeek attempts only"
+        teacher = job.rhythm if job.rhythm and "error" not in job.rhythm else {}
+        pauses = rhythm.assess(
+            job.reference_text, result.words, teacher.get("marks"), settings.rhythm_short_ms, settings.rhythm_long_ms
+        )
+        # A note on the wrong word is worse than none: only when the provider counts the words as the teacher did.
+        counted = sum(w.error_type.lower() != "insertion" for w in result.words)
+        same_count = counted == len(rhythm.words(job.reference_text))
+        notes = {n["index"]: n for n in teacher.get("notes", [])} if same_count else {}
         return jobs.Outcome(
             result={
                 "scores": scores(result),
                 "word_errors": [
-                    {"word": e.word, "type": e.error_type, "index": i, "explanation": feedback.explanations.get(n)}
+                    {
+                        "word": e.word,
+                        "type": e.error_type,
+                        "index": i,
+                        "explanation": feedback.explanations.get(n),
+                        "note": None if e.error_type == "insertion" else notes.get(i),
+                    }
                     for n, (e, i) in enumerate(errors)
                 ],
                 "evaluation": feedback.text,
                 "voice": {"version": VERSION, "source": feedback.source},  # kept with the result, not in the API
                 "transcript": result.transcript,
-                **(rhythm.assess(job.reference_text, result.words) or {}),
+                **(pauses or {}),
+                **(_count_pauses(result, pauses, settings) if teacher.get("count_in_fluency") else {}),
                 "billed_ms": result.audio_ms,
             },
             billed_ms=result.audio_ms,

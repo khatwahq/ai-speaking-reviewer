@@ -388,6 +388,48 @@
         ]
       }
     },
+    "/v1/rhythm/check": {
+      "post": {
+        "tags": [
+          "assessments"
+        ],
+        "summary": "Check Rhythm",
+        "description": "For the teacher's editor, before saving. Calls nobody, costs nothing, stores nothing.",
+        "operationId": "check_rhythm_v1_rhythm_check_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RhythmCheckIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RhythmCheckOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/assessments/{assessment_id}/audio": {
       "get": {
         "tags": [
@@ -814,6 +856,22 @@
               }
             ],
             "title": "Rhythm"
+          },
+          "rhythm_error": {
+            "type": "string",
+            "title": "Rhythm Error",
+            "default": ""
+          },
+          "fluency_without_rhythm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fluency Without Rhythm"
           }
         },
         "type": "object",
@@ -925,6 +983,17 @@
             "maxLength": 4000,
             "title": "Criteria",
             "default": "{}"
+          },
+          "rhythm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rhythm"
           }
         },
         "type": "object",
@@ -1280,6 +1349,49 @@
         ],
         "title": "ReferenceOut"
       },
+      "RhythmCheckIn": {
+        "properties": {
+          "reference_text": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Reference Text"
+          },
+          "rhythm": {
+            "title": "Rhythm"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reference_text",
+          "rhythm"
+        ],
+        "title": "RhythmCheckIn"
+      },
+      "RhythmCheckOut": {
+        "properties": {
+          "words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Words"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/RhythmProblem"
+            },
+            "type": "array",
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "words",
+          "errors"
+        ],
+        "title": "RhythmCheckOut"
+      },
       "RhythmOut": {
         "properties": {
           "index": {
@@ -1292,6 +1404,8 @@
                 "type": "string",
                 "enum": [
                   "short_pause",
+                  "long_pause",
+                  "link",
                   "end"
                 ]
               },
@@ -1353,6 +1467,36 @@
           "azure_break"
         ],
         "title": "RhythmOut"
+      },
+      "RhythmProblem": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "no_such_word",
+              "repeated",
+              "unknown_mark",
+              "only_end_here",
+              "empty_note",
+              "too_long",
+              "syllables_do_not_match",
+              "no_such_syllable",
+              "wrong_type",
+              "too_big"
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "code"
+        ],
+        "title": "RhythmProblem"
       },
       "Scores": {
         "properties": {
@@ -1635,6 +1779,18 @@
               }
             ],
             "title": "Explanation"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "type": "object",

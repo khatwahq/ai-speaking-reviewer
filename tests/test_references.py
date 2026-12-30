@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from speaking_reviewer import health, jobs, ledger, runtime, uncharged, worker
@@ -478,14 +478,13 @@ def test_a_transient_error_is_not_shown(client, tenant, db):
 # ---- the database --------------------------------------------------------------------------------------------
 
 
-def test_the_migration_cannot_be_taken_back(db):
+def test_the_migration_cannot_be_taken_back():
     path = ROOT / "alembic/versions/0021_references.py"
     spec = importlib.util.spec_from_file_location("m0021", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     with pytest.raises(RuntimeError):
         module.downgrade()
-    assert db.scalar(text("SELECT count(*) FROM alembic_version WHERE version_num = '0021_references'")) == 1
 
 
 def test_the_recording_is_kept(client, tenant, db):

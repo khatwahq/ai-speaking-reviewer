@@ -104,6 +104,8 @@ close the first. If it fails: `rm /etc/ssh/sshd_config.d/00-keys-only.conf && sy
 ```text
 ghcr.io/khatwahq/ai-speaking-reviewer@sha256:f1816f27f949e72323373280b271231d20cb2d25e4875026c621a9e0773c6bd3
 ```
+Compare it with "Image to run" in the summary of the [release run of `v1.0.2`](https://github.com/khatwahq/ai-speaking-reviewer/actions/runs/52813278203):
+every character after `sha256:` must be the same. If not, stop.
 
 **The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
 `read:packages`): make it now and keep it in your password manager. The server never needs the repository itself.
@@ -120,9 +122,9 @@ ssh ai@SERVER_IP
 **[AI user]**
 ```sh
 cd ~/ai
-docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin
+docker login ghcr.io -u YOUR_GITHUB_NAME
 ```
-Paste the token from part 3, press Enter, then Ctrl-D. You must see: `Login Succeeded`. Then take the files out of the image:
+At `Password:` paste the token from part 3 (nothing shows on the screen), press Enter. You must see: `Login Succeeded`. Then take the files out of the image:
 ```sh
 docker run --rm --entrypoint tar IMAGE_LINE -C /app -c deploy | tar -x -C ~/ai
 bash deploy/init-env.sh

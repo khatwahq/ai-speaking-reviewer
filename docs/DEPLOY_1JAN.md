@@ -100,16 +100,17 @@ You must see: `passwordauthentication no` and `permitrootlogin without-password`
 close the first. If it fails: `rm /etc/ssh/sshd_config.d/00-keys-only.conf && systemctl reload ssh`.
 
 ## 3. The version to run
-`v1.0.1` is published (28 Dec, commit `aaf2adba`). Nothing to do here. The line for `AISR_IMAGE` in part 4:
+**`v1.0.2`.** This line is called `IMAGE_LINE` below:
+```text
+ghcr.io/khatwahq/ai-speaking-reviewer@sha256:f1816f27f949e72323373280b271231d20cb2d25e4875026c621a9e0773c6bd3
 ```
-ghcr.io/khatwahq/ai-speaking-reviewer@sha256:25bc526aaced492466be52ebea14bade589ca1117ea6a618b2ff9c09a8d80309
-```
-**The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
-`read:packages`): make it now, keep it in your password manager, use it in part 5.
 
-**What `v1.0.1` does not have.** Its database ends at migration `0017`. These need `0018` to `0022`, so they stay off until
+**The image is private.** The server needs a GitHub token that can only **read packages** (classic token, scope
+`read:packages`): make it now and keep it in your password manager. The server never needs the repository itself.
+
+**What `v1.0.2` does not have.** Its database ends at migration `0017`. These need `0018` to `0022`, so they stay off until
 `v1.2.0` runs on the server, whatever the panel or the client's platform shows: changing settings from the panel, pauses
-and rhythm in the results, teachers' recordings and marks. Everything the launch needs is in `v1.0.1`.
+and rhythm in the results, teachers' recordings and marks. Everything the launch needs is in `v1.0.2`.
 
 ## 4. Install the files and type the keys
 **[Mac]**
@@ -119,7 +120,11 @@ ssh ai@SERVER_IP
 **[AI user]**
 ```sh
 cd ~/ai
-curl -fsSL https://github.com/khatwahq/ai-speaking-reviewer/archive/refs/tags/v1.0.1.tar.gz | tar -xz --strip-components=1 --wildcards '*/deploy/*'
+docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin
+```
+Paste the token from part 3, press Enter, then Ctrl-D. You must see: `Login Succeeded`. Then take the files out of the image:
+```sh
+docker run --rm --entrypoint tar IMAGE_LINE -C /app -c deploy | tar -x -C ~/ai
 bash deploy/init-env.sh
 nano deploy/.env
 ```
@@ -161,7 +166,7 @@ echo "alias aic='docker compose -f ~/ai/deploy/compose.prod.yml --env-file ~/ai/
 source ~/.bashrc
 aic config --quiet && aic pull
 ```
-You must see: no error. If `pull` answers `denied` or `unauthorized`: the image is private. Run `docker login ghcr.io -u YOUR_GITHUB_NAME --password-stdin`, paste the token from part 3, press Enter and Ctrl-D, and pull again.
+You must see: no error. If `pull` answers `denied` or `unauthorized`, do the `docker login` of part 4 again.
 ```sh
 aic up -d && sleep 60 && aic ps -a
 ```
@@ -233,13 +238,10 @@ say -o en.wav --data-format=LEI16@16000 "She sells fresh bread every morning."
 ssh ai@SERVER_IP 'mkdir -p ~/ai/samples && chmod 755 ~/ai/samples'
 scp en.wav ai@SERVER_IP:ai/samples/en.wav
 ```
-**[AI user]** once, get the test; then the one command:
+**[AI user]** the one command:
 ```sh
-curl -fsSL https://raw.githubusercontent.com/khatwahq/ai-speaking-reviewer/main/deploy/first_recording.py -o ~/ai/deploy/first_recording.py
-chmod 644 ~/ai/samples/en.wav ~/ai/deploy/first_recording.py
-```
-```sh
-aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro -v ~/ai/deploy/first_recording.py:/first.py:ro api python /first.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
+chmod 644 ~/ai/samples/en.wav
+aic run --rm --no-deps -T -v ~/ai/samples:/samples:ro api python deploy/first_recording.py /samples/en.wav "She sells fresh bread every morning." | tee ~/ai/first-recording.txt
 ```
 You must see (the numbers and the Arabic will differ):
 ```
@@ -281,8 +283,8 @@ A failure in step 5 does not stop the launch: students get scores and our fixed 
 | --- | --- | --- | --- |
 | `AISR_ANTHROPIC_MODEL` | Anthropic does not know the model | a name step 5 lists. If its price differs, tell the AI session | `v1.0.1` |
 | `AISR_FEEDBACK_PROVIDERS` | Claude does not work at all | `template` (our text only) or `deepseek,template` with its key | `v1.0.1` |
-| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `60` | `v1.0.2` |
-| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `20` | `v1.0.2` |
+| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `40` | `v1.0.2` |
+| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `12` | `v1.0.2` |
 | `AISR_AZURE_SPEECH_ENDPOINT` | HTTP 404 in step 4 | the whole address, given by the AI session; Microsoft's only | `v1.0.2` |
 
 **Then a real voice, through the front door.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]**

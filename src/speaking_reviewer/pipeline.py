@@ -10,7 +10,7 @@ import logging
 from collections.abc import Callable
 from datetime import timedelta
 
-from speaking_reviewer import jobs, ledger, uncharged, word_times
+from speaking_reviewer import jobs, ledger, uncharged
 from speaking_reviewer.config import Settings, get_settings
 from speaking_reviewer.feedback import FeedbackInput, WordError, generate_feedback
 from speaking_reviewer.feedback.service import FeedbackClient
@@ -30,6 +30,7 @@ from speaking_reviewer.providers import (
 )
 from speaking_reviewer.providers.audio import AudioError, cut_from_start_ms
 from speaking_reviewer.storage import AudioStorage
+from speaking_reviewer.word_times import place, same_text
 
 ERROR_TYPES = {"mispronunciation", "omission", "insertion"}
 
@@ -143,9 +144,9 @@ class AssessmentPipeline:
             result = self._hear(settings, job.audio_path, job.reference_text, job.locale, False)
         except jobs.PipelineNoSpeech:
             raise jobs.PipelinePermanent("no_speech") from None
-        words = word_times.place(job.reference_text, result.words, cut, job.audio_ms)
+        words = place(job.reference_text, result.words, cut, job.audio_ms)
         error = None
-        if not word_times.same_text(result.words):
+        if not same_text(result.words):
             error = "does_not_match"
         elif all(w["start_ms"] is None for w in words):
             error = "no word of the text could be given a time"

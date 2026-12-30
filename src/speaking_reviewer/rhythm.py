@@ -25,9 +25,8 @@ def _words(text: str) -> list[list]:
     out: list[list] = []
     for piece in text.split():
         if not any(c.isalnum() for c in piece):
-            if out and re.fullmatch(r"[—–-]+", piece):
-                if out[-1][1] in (None, _UNSURE):
-                    out[-1][1] = "short_pause"
+            if out and re.fullmatch(r"[—–-]+", piece) and out[-1][1] in (None, _UNSURE):
+                out[-1][1] = "short_pause"
             continue
         bare = piece.lstrip(_OPENING).rstrip(_CLOSING)
         mark = None

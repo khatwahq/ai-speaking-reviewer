@@ -286,8 +286,8 @@ A failure in step 5 does not stop the launch: students get scores and our fixed 
 | --- | --- | --- | --- |
 | `AISR_ANTHROPIC_MODEL` | Anthropic does not know the model | a name step 5 lists. If its price differs, tell the AI session | `v1.0.1` |
 | `AISR_FEEDBACK_PROVIDERS` | Claude does not work at all | `template` (our text only) or `deepseek,template` with its key | `v1.0.1` |
-| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `60` | `v1.0.2` |
-| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `20` | `v1.0.2` |
+| `AISR_AZURE_TIMEOUT_SECONDS` | Azure answers after more than 30 s | up to `40` | `v1.0.2` |
+| `AISR_FEEDBACK_TIMEOUT_SECONDS` | Claude answers after more than 8 s | up to `12` | `v1.0.2` |
 | `AISR_AZURE_SPEECH_ENDPOINT` | HTTP 404 in step 4 | the whole address, given by the AI session; Microsoft's only | `v1.0.2` |
 
 **Then a real voice, through the front door.** On a phone, read one English sentence aloud for 5 to 20 seconds. **[Mac]**

@@ -85,7 +85,7 @@ def test_default_model_and_prices():
 
     s = Settings(_env_file=None, deepseek_api_key=FAKE_KEY)
     c = DeepSeekFeedbackClient.from_settings(s)
-    assert c._model == DeepSeekFeedbackClient(FAKE_KEY)._model == "deepseek-flash"
+    assert c.model == DeepSeekFeedbackClient(FAKE_KEY).model == "deepseek-flash"
     assert c._prices == DeepSeekFeedbackClient(FAKE_KEY)._prices == (6_000, 300_000, 1_200_000)
 
 

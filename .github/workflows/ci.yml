@@ -46,6 +46,15 @@ jobs:
       - run: pytest
       - name: Dependency audit
         run: pip-audit --require-hashes -r requirements/prod.txt
+  rehearsal:
+    name: deploy rehearsal (image, production stack, one recording, backup)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash scripts/rehearse_deploy.sh
   secret-scan:
     name: secret scan (gitleaks)
     runs-on: ubuntu-24.04

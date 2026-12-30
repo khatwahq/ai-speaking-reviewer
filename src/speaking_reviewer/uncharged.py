@@ -1,8 +1,9 @@
 """Provider calls we paid for and charged to no client. In the provider's total, never in a client's cost.
 
-Kinds: connection_test (the panel's test button), failed_call (an answer we paid for and could not use, such as a
-refusal or a recording without speech), dropped_result (a finished attempt whose result was not stored: a late worker,
-or a database failure). A call that timed out is not here: nobody told us whether it was billed.
+Kinds: connection_test (the panel's test button), model_check (the panel saves a new model), failed_call (an answer we
+paid for and could not use, such as a refusal or a recording without speech), dropped_result (a finished attempt whose
+result was not stored: a late worker, or a database failure).
+A call that timed out is not here: nobody told us whether it was billed.
 """
 
 import logging

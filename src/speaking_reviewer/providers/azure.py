@@ -32,8 +32,12 @@ PROSODY_EXTRA_MICRO_USD_PER_HOUR = 300_000
 MAX_WAIT_SECONDS = 900  # however long a 429 asks us to stay away
 
 
-def estimate_cost_micro_usd(audio_ms: int, prosody: bool = False) -> int:
-    rate = MICRO_USD_PER_HOUR + (PROSODY_EXTRA_MICRO_USD_PER_HOUR if prosody else 0)
+def estimate_cost_micro_usd(
+    audio_ms: int,
+    prosody: bool = False,
+    prices: tuple[int, int] = (MICRO_USD_PER_HOUR, PROSODY_EXTRA_MICRO_USD_PER_HOUR),
+) -> int:
+    rate = prices[0] + (prices[1] if prosody else 0)
     return round(audio_ms * rate / 3_600_000)
 
 
@@ -53,9 +57,17 @@ def _detail(value) -> float:
         return 0.0
 
 
+def _usable(value) -> bool:
+    try:
+        return _number(value) is not None
+    except (OverflowError, TypeError, ValueError):
+        return False
+
+
 def _score(name: str, *places: dict):
-    """The first place that has it: Microsoft's samples disagree on where each score sits, also within one answer."""
-    return next((p[name] for p in places if p.get(name) is not None), None)
+    """The first place with a usable value: Microsoft's samples disagree on where each score sits, also within one
+    answer. None when no place has one."""
+    return next((p[name] for p in places if _usable(p.get(name))), None)
 
 
 class AzurePronunciationProvider:
@@ -68,6 +80,7 @@ class AzurePronunciationProvider:
         *,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
+        prices: tuple[int, int] = (MICRO_USD_PER_HOUR, PROSODY_EXTRA_MICRO_USD_PER_HOUR),
     ) -> None:
         if not key or not region:
             raise ProviderPermanentError("azure speech key/region not configured")
@@ -75,6 +88,7 @@ class AzurePronunciationProvider:
         self.region = region
         self.timeout = timeout
         self._transport = transport
+        self.prices = prices
 
     def __repr__(self) -> str:
         return f"AzurePronunciationProvider(region={self.region!r})"
@@ -101,7 +115,7 @@ class AzurePronunciationProvider:
                 raise ProviderTransientError("azure returned an unexpected reply", "bad_reply") from None
         except ProviderError as exc:
             if exc.code in (None, "bad_reply"):  # Azure answered (HTTP 200): it bills the audio sent, used or not
-                exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody)
+                exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody, self.prices)
             raise
 
     def ping(self) -> int:
@@ -113,7 +127,7 @@ class AzurePronunciationProvider:
             w.setframerate(16_000)
             w.writeframes(bytes(32_000))
         self._post(buf.getvalue(), "hello", "en-US")  # any answer proves it; "nothing recognised" is expected
-        return estimate_cost_micro_usd(1000)
+        return estimate_cost_micro_usd(1000, prices=self.prices)
 
     def _post(self, clip: bytes, reference_text: str, language: str, prosody: bool = False) -> dict:
         info = decode_header(clip)
@@ -177,7 +191,12 @@ class AzurePronunciationProvider:
         overall = _score("PronScore", *places)
         prosody_score = _score("ProsodyScore", *places) if prosody else None  # paid for even if Azure gave none
         words = []
-        for w in best.get("Words") or []:
+        listed = best.get("Words") or []
+        if not isinstance(listed, list) or (listed and not any(isinstance(w, dict) for w in listed)):
+            raise TypeError("Words")  # showing no wrong word would be a guess
+        for w in listed:
+            if not isinstance(w, dict):
+                continue  # an odd entry must not cost the whole result, and a paid call at every retry
             nested = w.get("PronunciationAssessment") or {}  # flat in the REST API, nested in the SDK's JSON
             phonemes = tuple(
                 PhonemeResult(
@@ -190,7 +209,7 @@ class AzurePronunciationProvider:
                 WordResult(
                     word=str(w.get("Word") or ""),
                     accuracy=_detail(_score("AccuracyScore", nested, w)),  # an omitted word may have none
-                    error_type=str(_score("ErrorType", nested, w) or "None"),
+                    error_type=str(nested.get("ErrorType") or w.get("ErrorType") or "None"),
                     phonemes=phonemes,
                 )
             )
@@ -207,6 +226,6 @@ class AzurePronunciationProvider:
             words=tuple(words),
             audio_ms=audio_ms,
             provider=self.name,
-            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody),
+            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody, self.prices),
             prosody=None if prosody_score is None else _number(prosody_score),
         )

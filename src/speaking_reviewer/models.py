@@ -219,6 +219,9 @@ class UsageEntry(Base):
     prosody_used: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=false()
     )  # charged at the higher rate
+    # NULL = recorded before these existed. The version names the prices the cost was computed with (setting_versions).
+    feedback_model: Mapped[str | None] = mapped_column(String(100))
+    settings_version: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -236,6 +239,9 @@ class ProviderHealth(Base):
     throttled_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     paused_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     throttle_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How often the panel tried a new model in the hour that began at model_checks_from (each try is a paid call).
+    model_checks_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    model_checks: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class UnchargedSpend(Base):
@@ -246,7 +252,7 @@ class UnchargedSpend(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=_uuid)
     provider: Mapped[str] = mapped_column(String(32))
-    kind: Mapped[str] = mapped_column(String(32))  # connection_test / failed_call / dropped_result
+    kind: Mapped[str] = mapped_column(String(32))  # connection_test / model_check / failed_call / dropped_result
     micro_usd: Mapped[int] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -279,6 +285,19 @@ class ProviderBalance(Base):
     granted: Mapped[str] = mapped_column(String(32))
     topped_up: Mapped[str] = mapped_column(String(32))
     read_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class SettingVersion(Base):
+    """What the panel changed (runtime.py): the newest row is the state. Append only, by a database trigger."""
+
+    __tablename__ = "setting_versions"
+    __table_args__ = (CheckConstraint("version > 0", name="ck_setting_version_positive"),)
+
+    version: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    changed_by: Mapped[str] = mapped_column(String(128))  # the Control Plane's user reference
+    changes: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)  # [{name, before, after}]; null = the .env default
+    overrides: Mapped[dict[str, Any]] = mapped_column(JSONB)  # everything set by the panel after this change
 
 
 class ProviderCostReport(Base):
@@ -341,6 +360,8 @@ class Assessment(Base):
     runs: Mapped[int] = mapped_column(Integer, default=0)  # claims so far; only ever grows (it identifies the claim)
     # Claims that ended because the provider refused our credentials: they do not count towards MAX_RUNS.
     free_runs: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # The provider could not take the last try (no free minutes, a 429, a refused key): the panel counts these.
+    waiting: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)

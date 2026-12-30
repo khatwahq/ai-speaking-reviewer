@@ -32,7 +32,7 @@ class OpenAIFeedbackClient(DeepSeekFeedbackClient):
 
     def _payload(self, messages: list[dict], max_tokens: int) -> dict:
         return {
-            "model": self._model,
+            "model": self.model,
             "messages": messages,
             "max_completion_tokens": max_tokens,
             "reasoning_effort": "none",  # a short reply: no hidden reasoning to wait for or pay for

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import balances, health, uncharged
+from speaking_reviewer import balances, health, runtime, uncharged
 from speaking_reviewer.api.billing import ProviderBalance, balance_out
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import Settings, get_settings
@@ -18,10 +18,6 @@ from speaking_reviewer.feedback.deepseek import FeedbackError
 from speaking_reviewer.feedback.service import BUILDERS
 from speaking_reviewer.locales import PROSODY_LOCALES
 from speaking_reviewer.models import Assessment, AssessmentStatus, ProviderHealth
-from speaking_reviewer.providers.azure import (
-    MICRO_USD_PER_HOUR,
-    PROSODY_EXTRA_MICRO_USD_PER_HOUR,
-)
 from speaking_reviewer.providers.azure_free import HEALTH, MS_PER_MIN, REST_SECONDS, throttled_24h, used_ms
 from speaking_reviewer.providers.base import ProviderError, ProviderWaitError
 from speaking_reviewer.providers.registry import azure_provider
@@ -61,6 +57,7 @@ class ProviderOut(BaseModel):
 
 
 class ProvidersOut(BaseModel):
+    service_state: Literal["on", "paused"]  # paused: recordings wait on purpose, no provider is to blame
     providers: list[ProviderOut]
 
 
@@ -113,8 +110,8 @@ def _describe(s: Settings) -> list[dict]:
             "tier_setting": s.azure_speech_tier,
             "role": "primary" if s.provider.lower() == "azure" else "off",
             "region": s.azure_speech_region or None,
-            "price_micro_usd_per_hour": MICRO_USD_PER_HOUR,
-            "prosody_extra_micro_usd_per_hour": PROSODY_EXTRA_MICRO_USD_PER_HOUR,
+            "price_micro_usd_per_hour": s.azure_price_per_hour_micro_usd,
+            "prosody_extra_micro_usd_per_hour": s.azure_prosody_extra_per_hour_micro_usd,
             "prosody_locales": list(PROSODY_LOCALES),
         },
         {
@@ -165,13 +162,13 @@ def _free_tier(db: Session, s: Settings, free: ProviderHealth | None) -> dict:
 def list_providers(db: Session = Depends(get_session)):
     seen = {h.provider: h for h in db.scalars(select(ProviderHealth))}
     out = []
-    s = get_settings()
+    s = runtime.read(db, get_settings()).settings  # the roles follow the panel's order at once
     for p in _describe(s):
         if p["id"] == "openai" and not s.uses_openai:
             continue  # an older panel refuses a list with an id it does not know: show it only once it is used
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))
-            held = (Assessment.status == AssessmentStatus.QUEUED) & (Assessment.free_runs > 0)
+            held = (Assessment.status == AssessmentStatus.QUEUED) & Assessment.waiting
             waiting = select(func.count(), func.min(Assessment.created_at)).where(held)
             p["waiting"], p["waiting_since"] = db.execute(waiting).one()
         h = seen.get(p["id"])
@@ -181,7 +178,7 @@ def list_providers(db: Session = Depends(get_session)):
             else {}
         )
         out.append(ProviderOut(**p, **times))
-    return ProvidersOut(providers=out)
+    return ProvidersOut(service_state=s.service_state, providers=out)
 
 
 @router.get("/balances", response_model=BalancesOut)
@@ -229,7 +226,7 @@ def build_client(provider: ProviderId, s: Settings):
 )
 def test_provider(provider: ProviderId, db: Session = Depends(get_session)):
     """One smallest real call (a fraction of a cent, charged to no tenant)."""
-    s = get_settings()
+    s = runtime.read(db, get_settings()).settings  # the model in use now
     if not next(p["configured"] for p in _describe(s) if p["id"] == provider):
         raise HTTPException(409, "provider not configured")
     if not health.claim_test(db, provider):

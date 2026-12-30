@@ -681,6 +681,17 @@
             "title": "Error",
             "default": ""
           },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "rhythm_version": {
             "anyOf": [
               {

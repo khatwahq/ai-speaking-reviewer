@@ -61,7 +61,7 @@ class FeedbackChain:
                         break
                     continue
                 self.observe(getattr(client, "name", ""), None)
-                return result
+                return replace(result, model=getattr(client, "model", ""))
         raise FeedbackError("every feedback provider failed")
 
 
@@ -102,12 +102,13 @@ def generate_feedback(
     client: FeedbackClient | None = None,
     observe: Observer = ignore,
     lost: uncharged.Recorder = uncharged.ignore,
+    settings: Settings | None = None,
 ) -> FeedbackResult:
     """Never raises: when no provider gives a usable answer, the template does."""
     try:
         if level(data) == UNHEARD:
             return _template(data)  # nothing to judge, so nothing to pay for
-        chain = client or build_chain(get_settings(), observe, lost)
+        chain = client or build_chain(settings or get_settings(), observe, lost)
         if chain is None:
             return _template(data)
         if not isinstance(chain, FeedbackChain):

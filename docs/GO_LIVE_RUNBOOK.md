@@ -17,7 +17,7 @@ Rules for the whole run:
 - [ ] Decision: whether the image package stays private (recommended).
 
 ## 1. The image to run
-**For the first start: `v1.0.1`, already published;** its line is in part 3 of [DEPLOY_1JAN.md](DEPLOY_1JAN.md). For a later version the
+**For the first start: `v1.0.2`, already published;** its line is in part 3 of [DEPLOY_1JAN.md](DEPLOY_1JAN.md). For a later version the
 owner tags a commit that is on `main` with green CI. The *Release image* workflow then prints
 `Image to run: ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...` in its summary. **Copy that line.** Never tag a version twice.
 
@@ -158,4 +158,4 @@ Take a backup (step 8), put the new digest in `AISR_IMAGE`, then `aic pull && ai
 meanwhile. To go back, put the old digest in and repeat. **If the new version changed the database** (new files in
 `alembic/versions`), a plain `aic up -d` does not start the old one: its migrate step stops at a database it does not know. Then use
 `aic pull && aic up -d --no-deps api worker`, but ask the AI session first whether the old version works with it.
-From `v1.2.0` back to `v1.0.1` it does (rehearsed on 30 Dec).
+From `v1.2.0` back to `v1.0.1` it does (rehearsed on 30 Dec); `v1.0.2` has the same database as `v1.0.1`.

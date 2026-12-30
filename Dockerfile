@@ -11,6 +11,8 @@ RUN pip install --require-hashes -r requirements/prod.txt
 COPY alembic.ini ./
 COPY alembic alembic
 COPY src src
+# What a server needs beside the image: it takes these files from here, so it never needs the repository (DEPLOY_1JAN.md).
+COPY deploy deploy
 RUN python -m compileall -q src >/dev/null
 USER app
 ENV AISR_AUDIO_DIR=/data/audio

@@ -1,9 +1,15 @@
+import re
 from functools import lru_cache
 from typing import Literal
-from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Azure's Speech service and nothing else of azure.com: anyone can register a name under cloudapp.azure.com.
+SPEECH_ADDRESS = (
+    r"https://[a-z0-9-]+\.(?:stt\.speech\.microsoft\.com|api\.cognitive\.microsoft\.com|cognitiveservices\.azure\.com)"
+    r"/[A-Za-z0-9/._-]*"
+)
 
 
 class Settings(BaseSettings):
@@ -30,10 +36,10 @@ class Settings(BaseSettings):
     azure_speech_key: str = ""
     azure_speech_region: str = ""
     # For a fault that must not wait for new code: the whole address of the recognition call, and how long to wait.
-    # The limits keep a recording inside its worker's 5-minute lease.
+    # At the limits a recording stays under the worker's 120 s healthcheck: 30 (free tier's line) + 40 + 2 x 2 x 12.
     azure_speech_endpoint: str = ""
-    azure_timeout_seconds: float = Field(default=30, ge=5, le=60)
-    feedback_timeout_seconds: float = Field(default=8, ge=3, le=20)  # each try, whichever provider writes
+    azure_timeout_seconds: float = Field(default=30, ge=5, le=40)
+    feedback_timeout_seconds: float = Field(default=8, ge=3, le=12)  # each try, whichever provider writes
     # S0 = the paid key only. F0 = the free key only: recordings wait at the guard. auto = free until the guard, then
     # paid. The free resource must be in the same region.
     azure_speech_tier: Literal["S0", "F0", "auto"] = "S0"
@@ -76,9 +82,8 @@ class Settings(BaseSettings):
     @classmethod
     def _microsofts(cls, value: str) -> str:
         """The key goes to this address, so a typing error must not send it to a stranger."""
-        host = urlsplit(value).hostname or ""
-        if value and not (value.startswith("https://") and host.endswith((".microsoft.com", ".azure.com"))):
-            raise ValueError("must be an https:// address of microsoft.com or azure.com")
+        if value and not re.fullmatch(SPEECH_ADDRESS, value):
+            raise ValueError("must be an https:// address of Azure's Speech service")
         return value
 
     def feedback_chain(self) -> list[str]:

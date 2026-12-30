@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from speaking_reviewer import balances, health, uncharged
+from speaking_reviewer import balances, health, runtime, uncharged
 from speaking_reviewer.api.billing import ProviderBalance, balance_out
 from speaking_reviewer.api.deps import require_admin
 from speaking_reviewer.config import Settings, get_settings
@@ -158,7 +158,7 @@ def _free_tier(db: Session, s: Settings, free: ProviderHealth | None) -> dict:
 def list_providers(db: Session = Depends(get_session)):
     seen = {h.provider: h for h in db.scalars(select(ProviderHealth))}
     out = []
-    s = get_settings()
+    s = runtime.read(db, get_settings()).settings  # the roles follow the panel's order at once
     for p in _describe(s):
         if p["id"] == "azure_speech":
             p |= _free_tier(db, s, seen.get(HEALTH))

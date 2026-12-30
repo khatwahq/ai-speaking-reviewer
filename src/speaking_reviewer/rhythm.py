@@ -15,7 +15,7 @@ _CLOSING = "\"'»”’)]}"
 _NOT_AN_END = {"mr.", "mrs.", "ms.", "dr.", "prof.", "st.", "e.g.", "i.e.", "vs."}
 
 
-def _words(text: str) -> list[list]:
+def words(text: str) -> list[list]:
     """[word, mark expected after it], numbered as `word_errors` are: a piece without a letter or digit is no word."""
     out: list[list] = []
     for piece in text.split():
@@ -37,10 +37,29 @@ def _read(word: WordResult) -> bool:
     return word.error_type.lower() != "omission" and word.start_ms is not None and bool(word.duration_ms)
 
 
-def assess(reference_text: str, heard: tuple[WordResult, ...]) -> dict[str, Any] | None:
+def _judge(mark: str | None, pause: int, marked_by_teacher: bool, short: int, long: int) -> str | None:
+    if mark == "link":
+        return "matched" if pause < short else "unexpected"
+    if mark:
+        return "matched" if pause >= (long if mark == "long_pause" else short) else "missed"
+    if marked_by_teacher:
+        return None  # a place the teacher left open is not judged
+    return "unexpected" if pause >= long else "matched"
+
+
+def assess(
+    reference_text: str,
+    heard: tuple[WordResult, ...],
+    marks: list[dict[str, Any]] | None = None,
+    short: int = EXPECTED_MS,
+    long: int = UNEXPECTED_MS,
+) -> dict[str, Any] | None:
     """`{rhythm_version, rhythm_score, rhythm}`, or None when nothing can be said: no word times, or the provider counts
-    the words differently from us."""
-    expected = _words(reference_text)
+    the words differently from us. `marks`: the teacher's, checked by rhythm_marks; they replace the punctuation."""
+    expected = words(reference_text)
+    if marks:
+        by_place = {m["after"]: m["mark"] for m in marks}
+        expected = [[word, by_place.get(i)] for i, (word, _) in enumerate(expected)]
     said: list[tuple[WordResult, bool]] = []  # each word of the text, and whether something was said right after it
     for word in heard:
         if word.error_type.lower() != "insertion":
@@ -52,15 +71,15 @@ def assess(reference_text: str, heard: tuple[WordResult, ...]) -> dict[str, Any]
     items = []
     for index, ((_, mark), (word, then_more)) in enumerate(zip(expected, said, strict=True)):
         status = pause = None
-        if index + 1 < len(said) and not then_more and _read(word) and _read(said[index + 1][0]):
+        if index + 1 == len(said):
+            if marks and mark:  # the teacher's last mark: did the student get there? Shown, never counted
+                status = "matched" if _read(word) else "missed"
+        elif not then_more and _read(word) and _read(said[index + 1][0]):
             pause = max(said[index + 1][0].start_ms - word.start_ms - word.duration_ms, 0)
-            if mark:
-                status = "matched" if pause >= EXPECTED_MS else "missed"
-            else:
-                status = "unexpected" if pause >= UNEXPECTED_MS else "matched"
+            status = _judge(mark, pause, bool(marks), short, long)
         items.append(
             {"index": index, "mark": mark, "status": status, "pause_ms": pause, "azure_break": word.heard_break}
         )
-    judged = [i for i in items if i["status"]]
+    judged = [i for i in items[:-1] if i["status"]]
     score = round(100 * sum(i["status"] == "matched" for i in judged) / len(judged)) if judged else None
     return {"rhythm_version": VERSION, "rhythm_score": score, "rhythm": items}

@@ -174,7 +174,8 @@ class MinuteGrant(Base):
 
 class UsageEntry(Base):
     """The usage ledger: one row per assessed attempt, and one per teacher's recording (kind "reference", no student).
-    Unique (tenant, idempotency_key) means one charge only.
+    Unique (tenant, idempotency_key) means one charge only. The client's minutes and our costs add up every row; a count
+    of attempts or students, and the whole activity report, only the attempts.
 
     Append only: a database trigger refuses UPDATE, DELETE and TRUNCATE. To correct a client's minutes, add a grant."""
 

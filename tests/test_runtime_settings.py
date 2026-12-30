@@ -52,25 +52,33 @@ def test_only_the_admin_key_opens_it(client, tenant):
 
 
 def test_before_any_change_the_env_counts(client):
-    assert get(client) == {
-        "version": 0,
-        "changed_at": None,
-        "changed_by": None,
-        "settings": {
-            CHAIN: {
-                "value": ["anthropic", "deepseek"],
-                "default": ["anthropic", "deepseek"],
-                "source": "env",
-                "problem": None,
-                "owner_only": False,
-                "type": "list",
-                "unit": None,
-                "min": 0,
-                "max": 2,
-                "choices": ["anthropic", "deepseek"],
-            }
-        },
+    body = get(client)
+    settings = body.pop("settings")
+    assert body == {"version": 0, "changed_at": None, "changed_by": None}
+    assert {s["source"] for s in settings.values()} == {"env"} and list(settings) == list(runtime.SPECS)
+    same = {"source": "env", "problem": None}
+    assert settings[CHAIN] == same | {
+        "value": ["anthropic", "deepseek"],
+        "default": ["anthropic", "deepseek"],
+        "owner_only": False,
+        "type": "list",
+        "unit": None,
+        "min": 0,
+        "max": 2,
+        "choices": ["anthropic", "deepseek"],
     }
+    assert settings["feedback.anthropic.price_input"] == same | {
+        "value": 100_000,
+        "default": 100_000,
+        "owner_only": True,
+        "type": "integer",
+        "unit": "micro_usd_per_million_tokens",
+        "min": 1,
+        "max": 100_000_000,
+        "choices": None,
+    }
+    model = settings["feedback.deepseek.model"]
+    assert (model["value"], model["type"], model["owner_only"], model["max"]) == ("deepseek-flash", "text", True, 100)
 
 
 def test_a_change_its_history_and_the_way_back(client):
@@ -167,7 +175,7 @@ def test_the_second_of_two_people_is_told(client, db, monkeypatch):
 def test_a_setting_this_version_does_not_know_is_kept(client, db):
     db.add(SettingVersion(version=1, changed_by="x", changes=[], overrides={"later.setting": 5}))
     db.commit()
-    assert list(get(client)["settings"]) == [CHAIN]
+    assert "later.setting" not in get(client)["settings"]
     patch(client, 1, ["deepseek"])
     assert db.get(SettingVersion, 2).overrides == {"later.setting": 5, CHAIN: ["deepseek"]}
 

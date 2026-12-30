@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
 
+    settings_version: int = 0  # set by runtime.py, never by .env: the version of the panel's changes on top of it
+
     def feedback_chain(self) -> list[str]:
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not
         silently turn the AI off)."""

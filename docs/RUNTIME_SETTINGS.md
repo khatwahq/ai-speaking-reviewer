@@ -1,6 +1,7 @@
 # Running Khatwa AI from the Control Plane
 
-**Being built** (owner's request, 25 Dec). Works today: `feedback.chain`, `GET` and `PATCH /admin/settings` and the history.
+**Being built** (owner's request, 25 Dec). Works today: `feedback.chain`, the models and their prices,
+`GET` and `PATCH /admin/settings` and the history.
 Everything else on this page is still a plan. Everything except secrets becomes a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
 a setting. Names assume that PRs #28 to #35 and the OpenAI adapter are merged.
@@ -36,8 +37,8 @@ the guard would mean nothing.
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
 | `feedback.chain` | `AISR_FEEDBACK_PROVIDERS` | owner, ops | the order the AI providers are tried in; our template is always last and not in the list | 0 to 3 of `anthropic`, `deepseek`, `openai`, each once; one without a key is refused. An empty list means only our template: scores go on, no AI is paid. It is the way out when every provider is down or too expensive |
-| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices** |
-| `feedback.<provider>.prices` | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, per million tokens: input, output, cached input, and cache write where the provider has one | each above $0, up to $100 |
+| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices**: a new model without all of that provider's prices in the same request is refused (422 `required`) |
+| `feedback.<provider>.price_input`, `.price_output`, `.price_cached_input`, and `.price_cache_write` (Anthropic) | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, in micro-dollars per million tokens | 1 to 100,000,000 ($100) |
 | `feedback.max_characters` | fixed in code: 480 | owner | the longest text a student reads | 420 to 480; under 420 one strength and one step to fix no longer fit |
 | `feedback.explained_words` | fixed in code: 10 | owner | wrong words that get their own note from the AI; the others get our fixed sentence | 0 to 10 |
 
@@ -71,8 +72,7 @@ other, and a wrong mix loses recordings.
 - **One text per recording:** the result, its feedback and its ledger row are saved together, once. A pause, a changed
   order or a second worker cannot write a second one.
 - **Ledger:** each row keeps the cost as it was computed, and old rows never change. New: each row also gets the
-  **model** and the **settings version**, so the price used can always be found. (Today it stores the provider, not the
-  model.)
+  **model** and the **settings version**, so the price used can always be found. Rows from before have neither.
 - **Two people at once:** a change names the version it was based on. If someone was faster: 409 `stale_version`, nothing
   is saved, and the panel shows the new values.
 - **An older panel** sends only what it changes, so it cannot erase a setting it does not know.

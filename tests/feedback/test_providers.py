@@ -175,7 +175,7 @@ def test_unknown_provider_stops_startup():
 def test_default_model_and_prices():
     s = settings(anthropic_api_key=KEY)
     c = AnthropicFeedbackClient.from_settings(s)
-    assert c._model == "claude-haiku-5-5" and c._prices == (100_000, 500_000, 10_000, 125_000)
+    assert c.model == "claude-haiku-5-5" and c._prices == (100_000, 500_000, 10_000, 125_000)
 
 
 TWO = FeedbackInput(

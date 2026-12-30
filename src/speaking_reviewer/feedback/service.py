@@ -61,7 +61,7 @@ class FeedbackChain:
                         break
                     continue
                 self.observe(getattr(client, "name", ""), None)
-                return result
+                return replace(result, model=getattr(client, "model", ""))
         raise FeedbackError("every feedback provider failed")
 
 

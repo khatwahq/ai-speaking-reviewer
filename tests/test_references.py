@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from speaking_reviewer import health, jobs, ledger, runtime, uncharged, worker
@@ -492,3 +492,31 @@ def test_the_recording_is_kept(client, tenant, db):
     run(db, azure())
     row = db.scalars(select(Reference)).one()
     assert get_storage().read(row.audio_path) == SPEECH and row.audio_path.startswith(tenant["id"])
+
+
+def test_ten_useless_recordings_an_hour_then_a_pause_for_this_client_only(client, tenant, db):
+    def failed(number, error="does_not_match", minutes_ago=1):
+        assert send(client, tenant, ref=f"q-{number}").status_code == 202
+        db.execute(
+            update(Reference)
+            .where(Reference.reference_id == f"q-{number}")
+            .values(
+                status=AssessmentStatus.FAILED,
+                error=error,
+                completed_at=datetime.now(UTC) - timedelta(minutes=minutes_ago),
+            )
+        )
+        db.commit()
+
+    failed("azure", error="azure returned HTTP 400")  # not the teacher's fault
+    failed("old", minutes_ago=61)
+    for n in range(10):
+        failed(n, error="no_speech" if n % 2 else "does_not_match")
+    r = send(client, tenant, ref="q-next")
+    assert (r.status_code, r.json()["detail"], r.headers["Retry-After"]) == (429, "too_many_failed_references", "3600")
+    assert send(client, tenant, ref="q-0").json()["error"] == "does_not_match"  # an answer already given stays readable
+    assert test_assessments.submit(client, tenant).status_code == 202  # students are not touched
+
+    made = client.post("/admin/tenants", json={"slug": "beta", "name": "Beta", "pool_minutes": 9}, headers=ADMIN).json()
+    key = client.post(f"/admin/tenants/{made['id']}/keys", json={"label": "x"}, headers=ADMIN).json()["key"]
+    assert send(client, {"headers": {"X-Api-Key": key}}).status_code == 202

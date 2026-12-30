@@ -2,11 +2,12 @@
 
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from speaking_reviewer import ledger, word_times
@@ -18,6 +19,9 @@ from speaking_reviewer.providers.audio import MAX_SECONDS, AudioError, AudioTooL
 from speaking_reviewer.storage import get_storage
 
 router = APIRouter(prefix="/v1", tags=["references"])
+# A recording that fails for what is in it is paid by Khatwa, not by the client: so many an hour, then a pause.
+MAX_USELESS = 10
+USELESS_FOR = timedelta(hours=1)
 
 
 class WordTime(BaseModel):
@@ -61,7 +65,10 @@ def _out(r: Reference) -> ReferenceOut:
     "/references",
     response_model=ReferenceOut,
     status_code=202,
-    responses={409: {"description": "reference_id was already used with another text, locale or recording"}},
+    responses={
+        409: {"description": "reference_id was already used with another text, locale or recording"},
+        429: {"description": "tenant_quota_exceeded, or too_many_failed_references"},
+    },
 )
 def submit_reference(  # sync, like the submission of an assessment
     audio: Annotated[UploadFile, File()],
@@ -95,6 +102,14 @@ def submit_reference(  # sync, like the submission of an assessment
         ledger.check(db, tenant, None, 1)
     except ledger.QuotaError as exc:
         raise HTTPException(429, exc.code) from None
+    useless = select(func.count()).where(
+        Reference.tenant_id == tenant.id,
+        Reference.status == AssessmentStatus.FAILED,
+        Reference.error.in_(("no_speech", "does_not_match")),
+        Reference.completed_at > datetime.now(UTC) - USELESS_FOR,
+    )
+    if db.scalar(useless) >= MAX_USELESS:
+        raise HTTPException(429, "too_many_failed_references", headers={"Retry-After": "3600"})
     row_id = uuid.uuid4()
     path, digest = get_storage().save(tenant.id, row_id, data, "wav")
     row = Reference(

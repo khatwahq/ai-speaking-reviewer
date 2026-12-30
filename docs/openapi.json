@@ -500,6 +500,9 @@
           "409": {
             "description": "reference_id was already used with another text, locale or recording"
           },
+          "429": {
+            "description": "tenant_quota_exceeded, or too_many_failed_references"
+          },
           "422": {
             "description": "Validation Error",
             "content": {

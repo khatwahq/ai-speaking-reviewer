@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Correct pronunciation and rhythm (proposal, see PRONUNCIATION.md)",
+  "$defs": {
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index"],
+      "minProperties": 2,
+      "dependentRequired": {"syllables": ["stress"], "stress": ["syllables"]},
+      "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "hint": {"type": "string", "minLength": 1, "maxLength": 40},
+        "ipa": {"type": "string", "minLength": 1, "maxLength": 60, "pattern": "^[^/]+$"},
+        "syllables": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string", "minLength": 1, "maxLength": 40}},
+        "stress": {"type": "integer", "minimum": 0, "maximum": 11}
+      }
+    },
+    "mark": {"enum": ["short_pause", "long_pause", "link", "end"]},
+    "rhythm_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "marks": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["after", "mark"],
+            "properties": {"after": {"type": "integer", "minimum": 0}, "mark": {"$ref": "#/$defs/mark"}}
+          }
+        },
+        "notes": {"type": "array", "maxItems": 1000, "items": {"$ref": "#/$defs/note"}},
+        "count_in_fluency": {"type": "boolean", "default": false}
+      }
+    },
+    "check_answer": {
+      "type": "object",
+      "required": ["words", "errors"],
+      "properties": {
+        "words": {"type": "array", "items": {"type": "string"}},
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "code"],
+            "properties": {
+              "path": {"type": "string"},
+              "code": {
+                "enum": [
+                  "no_such_word", "repeated", "unknown_mark", "only_end_here", "empty_note", "too_long",
+                  "syllables_do_not_match", "no_such_syllable", "wrong_type", "too_big"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "required": ["id", "reference_id", "status", "locale", "duration_ms", "words", "error"],
+      "properties": {
+        "id": {"type": "string", "format": "uuid"},
+        "reference_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "status": {"enum": ["queued", "done", "failed"]},
+        "locale": {"type": "string"},
+        "duration_ms": {"type": ["integer", "null"], "minimum": 0},
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["index", "word", "start_ms", "end_ms"],
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "word": {"type": "string"},
+              "start_ms": {"type": ["integer", "null"], "minimum": 0},
+              "end_ms": {"type": ["integer", "null"], "minimum": 0}
+            }
+          }
+        },
+        "error": {"enum": ["", "no_speech", "does_not_match", "not_available"]}
+      }
+    },
+    "assessment_additions": {
+      "type": "object",
+      "required": ["rhythm", "rhythm_score", "rhythm_error", "fluency_without_rhythm"],
+      "properties": {
+        "rhythm": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["index", "mark", "status", "pause_ms"],
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "mark": {"$ref": "#/$defs/mark"},
+              "status": {"enum": ["matched", "missed", "unexpected", null]},
+              "pause_ms": {"type": ["integer", "null"], "minimum": 0}
+            }
+          }
+        },
+        "rhythm_score": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+        "rhythm_error": {"type": "string", "description": "Empty, or the first code of POST /v1/rhythm/check"},
+        "fluency_without_rhythm": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+        "word_errors": {
+          "type": "array",
+          "items": {"type": "object", "properties": {"note": {"anyOf": [{"$ref": "#/$defs/note"}, {"type": "null"}]}}}
+        }
+      }
+    }
+  }
+}

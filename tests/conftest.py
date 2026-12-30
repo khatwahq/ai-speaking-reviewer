@@ -56,6 +56,7 @@ def _clean():
             text(
                 "TRUNCATE setting_versions, provider_readings, provider_cost_reports, azure_free_usage, "
                 "uncharged_spend, provider_balances, provider_health, assessments, "
+                "pronunciation_references, "
                 "usage_ledger, extra_requests, student_limits, api_keys, tenants RESTART IDENTITY CASCADE"
             )
         )

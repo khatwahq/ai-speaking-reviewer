@@ -16,6 +16,7 @@ from speaking_reviewer.providers.base import (
     PhonemeResult,
     ProviderAuthError,
     ProviderError,
+    ProviderNoSpeechError,
     ProviderPermanentError,
     ProviderTransientError,
     ProviderWaitError,
@@ -68,6 +69,11 @@ def _score(name: str, *places: dict):
     """The first place with a usable value: Microsoft's samples disagree on where each score sits, also within one
     answer. None when no place has one."""
     return next((p[name] for p in places if _usable(p.get(name))), None)
+
+
+def _ms(ticks) -> int | None:
+    """Azure counts in units of 100 nanoseconds."""
+    return int(ticks) // 10_000 if _usable(ticks) and float(ticks) >= 0 else None
 
 
 class AzurePronunciationProvider:
@@ -181,7 +187,7 @@ class AzurePronunciationProvider:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
-                raise ProviderPermanentError(f"azure could not recognize speech: {status}")
+                raise ProviderNoSpeechError(f"azure could not recognize speech: {status}")
             raise ProviderPermanentError(f"azure recognition failed: {status}", "bad_reply")
         nbest = data.get("NBest") or []
         if not nbest:
@@ -211,6 +217,8 @@ class AzurePronunciationProvider:
                     accuracy=_detail(_score("AccuracyScore", nested, w)),  # an omitted word may have none
                     error_type=str(nested.get("ErrorType") or w.get("ErrorType") or "None"),
                     phonemes=phonemes,
+                    start_ms=_ms(w.get("Offset")),
+                    duration_ms=_ms(w.get("Duration")),
                 )
             )
         completeness = _score("CompletenessScore", *places)

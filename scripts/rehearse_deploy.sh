@@ -14,7 +14,8 @@ step "Build the image"
 docker build --quiet -t aisr:rehearsal .
 
 step "Settings as the owner types them"
-cp -r deploy "$work/deploy"
+docker run --rm --entrypoint tar aisr:rehearsal -C /app -c deploy | tar -x -C "$work" # as the owner does
+diff -r deploy "$work/deploy" && echo "ok: deploy/ in the image is this one"
 # GitHub's runners sometimes already have something on 443: publish on spare ports here. The server uses 80 and 443.
 grep -q 'ports: \["80:80", "443:443"\]' "$work/deploy/compose.prod.yml" || { echo "the proxy's ports changed: update this script" >&2; exit 1; }
 sed -i 's|ports: \["80:80", "443:443"\]|ports: ["18080:80", "18443:443"]|' "$work/deploy/compose.prod.yml"
@@ -75,6 +76,11 @@ PY
 chmod -R a+rX "$work/samples"
 aic run --rm --no-deps -T -v "$work/samples:/samples:ro" -e AISR_SMOKE_API_KEY api \
   python -m speaking_reviewer.smoke --url http://api:8000 --wav /samples/tone.wav --text "a short sentence" --locale en-US
+
+step "The first recording test starts in this image"
+code=0
+aic run --rm --no-deps -T api python deploy/first_recording.py >/dev/null 2>&1 || code=$?
+same "$code" 2 # it asks for its two arguments: everything it imports is there
 
 step "Backup, and the backup restores"
 for _ in 1 2; do # the second night copies nothing twice and still may read what the first one wrote

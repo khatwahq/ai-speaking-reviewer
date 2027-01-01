@@ -14,12 +14,12 @@ Rules for the whole run:
 - [ ] VPS: Ubuntu 24.04, 2 vCPU, 4 GB RAM, 100 GB disk. DNS `A` record for the AI domain to its IPv4, no `AAAA`, "DNS only".
 - [ ] The Control Plane on its server already sends `changed_by` with every tenant edit. **Always deploy the panel first, then this
       service**; the other way round, the panel's edits of minutes, cycle day and status get a 422.
-- [ ] Decision: the first release tag, and whether the image package stays private (recommended).
+- [ ] Decision: whether the image package stays private (recommended).
 
-## 1. Publish the image (after the owner's decision)
-On a commit that is on `main` with green CI: `git tag v1.0.0 && git push origin v1.0.0`. The *Release image* workflow
-prints `Image to run: ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...` in its summary. **Copy that line.**
-You must see: the workflow green. It has never run before, so allow time for a fix.
+## 1. The image to run
+**For the first start: `v1.0.2`, already published;** its line is in part 3 of [DEPLOY_1JAN.md](DEPLOY_1JAN.md). For a later version the
+owner tags a commit that is on `main` with green CI. The *Release image* workflow then prints
+`Image to run: ghcr.io/khatwahq/ai-speaking-reviewer@sha256:...` in its summary. **Copy that line.** Never tag a version twice.
 
 ## 2. Files on the server (ops)
 Docker with Compose is installed, the firewall allows 80, 443 and SSH only. As the unprivileged user, in `~/ai`, copy the
@@ -155,5 +155,7 @@ aic exec -T db psql -tAU aisr -c "$q"
 ```
 
 Take a backup (step 8), put the new digest in `AISR_IMAGE`, then `aic pull && aic up -d`. Attempts wait in the queue
-meanwhile. To go back, put the old digest in and repeat, but **ask the AI session first** if the new version changed the
-database (new files in `alembic/versions`).
+meanwhile. To go back, put the old digest in and repeat. **If the new version changed the database** (new files in
+`alembic/versions`), a plain `aic up -d` does not start the old one: its migrate step stops at a database it does not know. Then use
+`aic pull && aic up -d --no-deps api worker`, but ask the AI session first whether the old version works with it.
+From `v1.2.0` back to `v1.0.1` it does (rehearsed on 30 Dec); `v1.0.2` has the same database as `v1.0.1`.

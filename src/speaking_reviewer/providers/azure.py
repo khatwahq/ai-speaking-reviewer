@@ -16,6 +16,7 @@ from speaking_reviewer.providers.base import (
     PhonemeResult,
     ProviderAuthError,
     ProviderError,
+    ProviderNoSpeechError,
     ProviderPermanentError,
     ProviderTransientError,
     ProviderWaitError,
@@ -32,8 +33,12 @@ PROSODY_EXTRA_MICRO_USD_PER_HOUR = 300_000
 MAX_WAIT_SECONDS = 900  # however long a 429 asks us to stay away
 
 
-def estimate_cost_micro_usd(audio_ms: int, prosody: bool = False) -> int:
-    rate = MICRO_USD_PER_HOUR + (PROSODY_EXTRA_MICRO_USD_PER_HOUR if prosody else 0)
+def estimate_cost_micro_usd(
+    audio_ms: int,
+    prosody: bool = False,
+    prices: tuple[int, int] = (MICRO_USD_PER_HOUR, PROSODY_EXTRA_MICRO_USD_PER_HOUR),
+) -> int:
+    rate = prices[0] + (prices[1] if prosody else 0)
     return round(audio_ms * rate / 3_600_000)
 
 
@@ -66,6 +71,25 @@ def _score(name: str, *places: dict):
     return next((p[name] for p in places if _usable(p.get(name))), None)
 
 
+BREAK_CONFIDENCE = 0.75  # Microsoft's suggested threshold for its two pause verdicts
+
+
+def _ms(ticks) -> int | None:
+    """Azure counts in units of 100 nanoseconds."""
+    return int(ticks) // 10_000 if _usable(ticks) and float(ticks) >= 0 else None
+
+
+def _break(word: dict) -> str | None:
+    try:
+        found = word["Feedback"]["Prosody"]["Break"]
+        for name, verdict in (("UnexpectedBreak", "unexpected"), ("MissingBreak", "missing")):
+            if name in found and _detail(found[name].get("Confidence")) > BREAK_CONFIDENCE:
+                return verdict
+    except (AttributeError, KeyError, TypeError):
+        pass  # no verdict is not a fault: the word keeps its scores
+    return None
+
+
 class AzurePronunciationProvider:
     name = "azure"
 
@@ -76,6 +100,8 @@ class AzurePronunciationProvider:
         *,
         timeout: float = 30.0,
         transport: httpx.BaseTransport | None = None,
+        prices: tuple[int, int] = (MICRO_USD_PER_HOUR, PROSODY_EXTRA_MICRO_USD_PER_HOUR),
+        endpoint: str = "",
     ) -> None:
         if not key or not region:
             raise ProviderPermanentError("azure speech key/region not configured")
@@ -83,12 +109,16 @@ class AzurePronunciationProvider:
         self.region = region
         self.timeout = timeout
         self._transport = transport
+        self.prices = prices
+        self.endpoint = endpoint
 
     def __repr__(self) -> str:
         return f"AzurePronunciationProvider(region={self.region!r})"
 
     @property
     def url(self) -> str:
+        if self.endpoint:
+            return self.endpoint
         return f"https://{self.region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1"
 
     def assess(
@@ -109,7 +139,7 @@ class AzurePronunciationProvider:
                 raise ProviderTransientError("azure returned an unexpected reply", "bad_reply") from None
         except ProviderError as exc:
             if exc.code in (None, "bad_reply"):  # Azure answered (HTTP 200): it bills the audio sent, used or not
-                exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody)
+                exc.cost_micro_usd = estimate_cost_micro_usd(clip_ms, prosody, self.prices)
             raise
 
     def ping(self) -> int:
@@ -121,7 +151,7 @@ class AzurePronunciationProvider:
             w.setframerate(16_000)
             w.writeframes(bytes(32_000))
         self._post(buf.getvalue(), "hello", "en-US")  # any answer proves it; "nothing recognised" is expected
-        return estimate_cost_micro_usd(1000)
+        return estimate_cost_micro_usd(1000, prices=self.prices)
 
     def _post(self, clip: bytes, reference_text: str, language: str, prosody: bool = False) -> dict:
         info = decode_header(clip)
@@ -175,7 +205,7 @@ class AzurePronunciationProvider:
         status = data.get("RecognitionStatus")
         if status != "Success":
             if status in ("InitialSilenceTimeout", "NoMatch", "BabbleTimeout"):
-                raise ProviderPermanentError(f"azure could not recognize speech: {status}")
+                raise ProviderNoSpeechError(f"azure could not recognize speech: {status}")
             raise ProviderPermanentError(f"azure recognition failed: {status}", "bad_reply")
         nbest = data.get("NBest") or []
         if not nbest:
@@ -205,6 +235,9 @@ class AzurePronunciationProvider:
                     accuracy=_detail(_score("AccuracyScore", nested, w)),  # an omitted word may have none
                     error_type=str(nested.get("ErrorType") or w.get("ErrorType") or "None"),
                     phonemes=phonemes,
+                    start_ms=_ms(w.get("Offset")),
+                    duration_ms=_ms(w.get("Duration")),
+                    heard_break=_break(w) if prosody else None,
                 )
             )
         completeness = _score("CompletenessScore", *places)
@@ -220,6 +253,6 @@ class AzurePronunciationProvider:
             words=tuple(words),
             audio_ms=audio_ms,
             provider=self.name,
-            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody),
+            raw_cost_micro_usd=estimate_cost_micro_usd(audio_ms, prosody, self.prices),
             prosody=None if prosody_score is None else _number(prosody_score),
         )

@@ -38,6 +38,7 @@ MAX_PRICE_MINOR = 1_000_000_000_000
 MAX_PACKS = 20
 MAX_REPORT_DAYS = 400
 MAX_SPEND_DAYS = 62
+ATTEMPT = UsageEntry.kind == "attempt"  # a student's; the other kind is a teacher's recording (reference)
 
 
 class Pack(BaseModel):
@@ -201,7 +202,7 @@ def usage_report(
     for found in (
         grouped(
             UsageEntry,
-            func.count().label("attempts"),
+            func.count().filter(ATTEMPT).label("attempts"),  # the sums count references too
             func.sum(UsageEntry.billed_ms).label("billed_ms"),
             func.sum(UsageEntry.cost_micro_usd).label("cost_micro_usd"),
             func.sum(UsageEntry.storage_bytes).label("storage_bytes"),
@@ -250,6 +251,14 @@ class FeedbackCost(BaseModel):
     micro_usd: int
 
 
+class ReferenceCosts(BaseModel):
+    """The teachers' recordings, already inside the sums beside it: take them off for an average per attempt."""
+
+    count: int = 0
+    billed_ms: int = 0
+    cost_micro_usd: int = 0
+
+
 class CostTotals(BaseModel):
     """speech + every feedback part + unsplit = cost_micro_usd, always."""
 
@@ -259,6 +268,7 @@ class CostTotals(BaseModel):
     feedback: list[FeedbackCost] = []
     unsplit_micro_usd: int = 0  # charged before the split was recorded: the parts are unknown
     cost_micro_usd: int = 0
+    references: ReferenceCosts = Field(default_factory=ReferenceCosts)
 
 
 class CostRow(CostTotals):
@@ -283,6 +293,9 @@ def _cost_totals(records) -> CostTotals:
         out.billed_ms += int(r["billed_ms"])
         out.speech_micro_usd += int(r["speech"])
         out.cost_micro_usd += int(r["cost"])
+        out.references.count += int(r["ref_count"])
+        out.references.billed_ms += int(r["ref_ms"])
+        out.references.cost_micro_usd += int(r["ref_cost"])
         if r["split_rows"]:
             feedback[r["feedback_provider"]] = feedback.get(r["feedback_provider"], 0) + int(r["feedback"])
     out.feedback = [FeedbackCost(provider=p, micro_usd=v) for p, v in sorted(feedback.items())]
@@ -327,12 +340,15 @@ def cost_report(
     q = select(
         UsageEntry.tenant_id,
         UsageEntry.feedback_provider,
-        func.count().label("attempts"),
-        func.count(UsageEntry.feedback_cost_micro_usd).label("split_rows"),
+        func.count().filter(ATTEMPT).label("attempts"),  # the sums count references too
+        func.count(UsageEntry.feedback_cost_micro_usd).filter(ATTEMPT).label("split_rows"),  # a reference has none
         func.sum(UsageEntry.billed_ms).label("billed_ms"),
         func.coalesce(func.sum(UsageEntry.speech_cost_micro_usd), 0).label("speech"),
         func.coalesce(func.sum(UsageEntry.feedback_cost_micro_usd), 0).label("feedback"),
         func.sum(UsageEntry.cost_micro_usd).label("cost"),
+        func.count().filter(~ATTEMPT).label("ref_count"),
+        func.coalesce(func.sum(UsageEntry.billed_ms).filter(~ATTEMPT), 0).label("ref_ms"),
+        func.coalesce(func.sum(UsageEntry.cost_micro_usd).filter(~ATTEMPT), 0).label("ref_cost"),
     ).group_by(UsageEntry.tenant_id, UsageEntry.feedback_provider)
     if from_date:
         q = q.where(UsageEntry.created_at >= datetime.combine(from_date, time.min, zone))
@@ -481,7 +497,8 @@ def activity_report(
     tz: Annotated[str, Query(max_length=64)] = "Africa/Cairo",
     db: Session = Depends(get_session),
 ):
-    """How many students used Speaking at each client, per day, over 30 days and in total (charged attempts only)."""
+    """How many students used Speaking at each client, per day, over 30 days and in total (charged attempts only,
+    without the teachers' own recordings)."""
     zone = _report_days(from_date, to_date, tz)
     # One snapshot for the queries below, so the days and the totals agree while attempts are being charged.
     db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
@@ -496,7 +513,7 @@ def activity_report(
         return UsageEntry.created_at >= datetime.combine(day, time.min, zone)
 
     until = UsageEntry.created_at < datetime.combine(to_date + timedelta(days=1), time.min, zone)
-    per_tenant = select(UsageEntry.tenant_id, *counts).group_by(UsageEntry.tenant_id)
+    per_tenant = select(UsageEntry.tenant_id, *counts).where(ATTEMPT).group_by(UsageEntry.tenant_id)
 
     def by_tenant(q) -> dict[uuid.UUID, Activity]:
         return {r.tenant_id: Activity(**r._mapping) for r in db.execute(q)}
@@ -505,7 +522,7 @@ def activity_report(
     last_30d = by_tenant(per_tenant.where(since(to_date - timedelta(days=29)), until))
     day = cast(func.timezone(tz, UsageEntry.created_at), Date).label("day")
     days: dict[uuid.UUID, list[DayActivity]] = {}
-    in_range = select(UsageEntry.tenant_id, day, *counts).where(since(from_date), until)
+    in_range = select(UsageEntry.tenant_id, day, *counts).where(ATTEMPT, since(from_date), until)
     for r in db.execute(in_range.group_by(UsageEntry.tenant_id, "day").order_by("day")):
         days.setdefault(r.tenant_id, []).append(DayActivity(**r._mapping))
     return ActivityReport(

@@ -1,28 +1,30 @@
 # Running Khatwa AI from the Control Plane
 
-**A proposal, not built yet** (owner's request, 25 Dec). Everything except secrets becomes a setting the panel changes
+Works today, except two things: `recording.max_seconds` waits until the LMS reads it (lowering it now would refuse a
+recording the student has just made), and `openai` joins the lists with its adapter. Everything but secrets is a setting the panel changes
 while the service runs. `.env` holds the secrets, the server's own facts, and the **defaults** used until someone changes
-a setting. Names assume that PRs #28 to #35 and the OpenAI adapter are merged.
+a setting.
 
 ## The settings
 "Owner" and "ops" are panel roles. The panel enforces them: this service sees one admin caller and stores who it was. It
-marks each owner-only setting in its answer (`owner_only`), so the panel needs no list of its own.
+marks each owner-only setting in its answer (`owner_only`), so the panel needs no list of its own. **The mark is all this
+service does: whoever holds the admin key can change every setting, so the panel must refuse everyone but an owner.**
 Prices are shown here in dollars; the API sends whole micro-dollars, like the rest of it.
 
 ### Service
 
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
-| `service.state` | does not exist | owner, ops | `paused`: recordings are accepted and wait, nothing is marked or paid (see "Pause") | `on`, `paused` |
-| `service.message` | does not exist | owner, ops | the text students see during a pause | 1 to 200 characters, mostly Arabic; required to pause |
-| `service.concurrency` | the number of workers, `AISR_WORKERS` (3) | ops | recordings sent to Azure at the same time, over all workers; always 1 on F0 | 1 to 20; above the number of running workers it changes nothing, and the panel says so |
+| `service.state` | `AISR_SERVICE_STATE` (`on`) | owner, ops | `paused`: recordings are accepted and wait, nothing is marked or paid (see "Pause") | `on`, `paused` |
+| `service.message` | `AISR_SERVICE_MESSAGE` | owner, ops | the text students see during a pause | 1 to 200 characters, mostly Arabic; required to pause |
+| `service.concurrency` | `AISR_SERVICE_CONCURRENCY` (20); never more than the workers, `AISR_WORKERS` (3) | ops | recordings marked at the same time, over all workers; always 1 on F0 | 1 to 20; above the number of running workers it changes nothing |
 | `recording.max_seconds` | fixed in code: 30 | owner | longer recordings are refused (413) | 5 to 30. Not above 30: that is the most the way we call Azure accepts. The LMS recorder has its own limit and must read this one first |
 
 ### Azure
 
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
-| `azure.tier` | `AISR_AZURE_SPEECH_TIER` (`S0`) | owner | which key is used: `F0` free, `S0` paid, `auto` free first and then paid | refused (409 `provider_not_configured`) when a key it needs is missing |
+| `azure.tier` | `AISR_AZURE_SPEECH_TIER` (`S0`) | owner | which key is used: `F0` free, `S0` paid, `auto` free first and then paid | refused (409 `provider_not_configured`) when a key it needs is missing. If the key goes missing later, recordings wait and `OPS_ALERT` says so; none fails |
 | `azure.free_guard_minutes` | `AISR_AZURE_FREE_GUARD_MINUTES` (280) | owner | where the free tier stops each month | 1 to 300; more than Microsoft's 300 is refused |
 | `azure.price_per_hour` | fixed in code: $1.00 | owner | our cost estimate | above $0, up to $20 |
 | `azure.prosody_extra_per_hour` | fixed in code: $0.30 | owner | our cost estimate for prosody | above $0, up to $20 |
@@ -35,8 +37,8 @@ the guard would mean nothing.
 | Setting | Today | Who | Effect | Accepted values |
 | --- | --- | --- | --- | --- |
 | `feedback.chain` | `AISR_FEEDBACK_PROVIDERS` | owner, ops | the order the AI providers are tried in; our template is always last and not in the list | 0 to 3 of `anthropic`, `deepseek`, `openai`, each once; one without a key is refused. An empty list means only our template: scores go on, no AI is paid. It is the way out when every provider is down or too expensive |
-| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices** |
-| `feedback.<provider>.prices` | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, per million tokens: input, output, cached input, and cache write where the provider has one | each above $0, up to $100 |
+| `feedback.<provider>.model` | `AISR_<PROVIDER>_MODEL` | owner | the model asked | must answer one smallest real call when saved (see "Checking a model"), and comes **together with its prices**: a new model without all of that provider's prices in the same request is refused (422 `required`) |
+| `feedback.<provider>.price_input`, `.price_output`, `.price_cached_input`, and `.price_cache_write` (Anthropic) | `AISR_<PROVIDER>_PRICE_*` | owner | our cost estimate, in micro-dollars per million tokens | 1 to 100,000,000 ($100) |
 | `feedback.max_characters` | fixed in code: 480 | owner | the longest text a student reads | 420 to 480; under 420 one strength and one step to fix no longer fit |
 | `feedback.explained_words` | fixed in code: 10 | owner | wrong words that get their own note from the AI; the others get our fixed sentence | 0 to 10 |
 
@@ -70,8 +72,7 @@ other, and a wrong mix loses recordings.
 - **One text per recording:** the result, its feedback and its ledger row are saved together, once. A pause, a changed
   order or a second worker cannot write a second one.
 - **Ledger:** each row keeps the cost as it was computed, and old rows never change. New: each row also gets the
-  **model** and the **settings version**, so the price used can always be found. (Today it stores the provider, not the
-  model.)
+  **model** and the **settings version**, so the price used can always be found. Rows from before have neither.
 - **Two people at once:** a change names the version it was based on. If someone was faster: 409 `stale_version`, nothing
   is saved, and the panel shows the new values.
 - **An older panel** sends only what it changes, so it cannot erase a setting it does not know.
@@ -86,6 +87,10 @@ Saving a new model sends one smallest real call. It costs a tiny amount, which i
 At most 5 such checks an hour per provider; more get 429 `too_many_checks`. The call must work: while the provider is
 down no new model can be saved (409 `model_not_working`), and the old one stays. Putting a provider in or out of the
 order needs no call.
+
+That call only proves the name, the key and the parameters. With `check_answer: true` in the request, the new model writes one
+whole feedback on a made-up reading instead, and its answer must obey the voice rules (409 `answer_not_usable`). It
+costs a fraction of a cent. It is one answer: before a model goes live, still run `make voice-check`.
 
 ## When something is wrong
 - **The database was restored from a backup:** the settings are the older ones too, and nothing in this service can know
@@ -136,8 +141,8 @@ in the LMS where it is the LMS's part.
 
 | Status | Body | Codes |
 | --- | --- | --- |
-| 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working` |
-| 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `required` |
+| 409 | `{code, settings: [names]}` | `stale_version` (no names), `provider_not_configured`, `model_not_working`, `answer_not_usable` |
+| 422 | `{errors: {name: code}}` | `unknown_setting`, `wrong_type`, `out_of_range`, `not_a_choice`, `repeated`, `too_long`, `not_arabic`, `required` |
 | 429 | `{code, settings: [names]}` | `too_many_checks` |
 
 **Time:** an answer takes at most 15 s, also with a model check. If the panel gives up earlier, the change may still have

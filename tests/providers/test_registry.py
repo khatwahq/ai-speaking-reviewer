@@ -1,6 +1,9 @@
 import pytest
+from pydantic import ValidationError
 
 from speaking_reviewer.config import Settings
+from speaking_reviewer.feedback.anthropic_client import AnthropicFeedbackClient
+from speaking_reviewer.feedback.deepseek import DeepSeekFeedbackClient
 from speaking_reviewer.providers import get_provider
 from speaking_reviewer.providers.azure import AzurePronunciationProvider
 from speaking_reviewer.providers.base import Provider, ProviderPermanentError
@@ -35,3 +38,43 @@ def test_stub_and_fake():
     r = f.assess(b"abc", "wav", "hello world", "en-US")
     assert r.accuracy == 70 and [w.word for w in r.words] == ["hello", "world"]
     assert isinstance(f, Provider)
+
+
+def test_the_address_and_the_waits_can_be_changed_without_new_code():
+    base = {"azure_speech_key": "k", "azure_speech_region": "westeurope"}
+    base |= {"anthropic_api_key": "a", "deepseek_api_key": "d"}
+    p = get_provider(settings=Settings(_env_file=None, **base))
+    assert p.url.startswith("https://westeurope.stt.speech.microsoft.com/speech/recognition/") and p.timeout == 30
+    address = "https://my-speech.cognitiveservices.azure.com/stt/v1"
+    base |= {"azure_speech_endpoint": address, "azure_timeout_seconds": 40, "feedback_timeout_seconds": 12}
+    changed = Settings(_env_file=None, **base)
+    p = get_provider(settings=changed)
+    assert (p.url, p.timeout) == (address, 40)
+    assert AnthropicFeedbackClient.from_settings(changed)._sdk.timeout == 12
+    assert DeepSeekFeedbackClient.from_settings(changed)._timeout == 12
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://x.azure.com/",
+        "https://x.azure.com.evil.example/",
+        "https://evilazure.com/",
+        "x.azure.com",
+        "https://x.cloudapp.azure.com/",
+        "https://x.westeurope.cloudapp.azure.com/",
+        "https://x.blob.core.windows.net/",
+        "https://u@x.stt.speech.microsoft.com/",
+        "https://x.stt.speech.microsoft.com:8443/",
+        "https://x.stt.speech.microsoft.com.evil.example/",
+    ],
+)
+def test_the_key_goes_to_microsoft_only(address):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, azure_speech_endpoint=address)
+
+
+@pytest.mark.parametrize("wrong", [{"azure_timeout_seconds": 41}, {"feedback_timeout_seconds": 13}])
+def test_a_wait_that_would_outlast_the_lease_is_refused(wrong):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **wrong)

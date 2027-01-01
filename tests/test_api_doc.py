@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
-from speaking_reviewer.api import assessments, audio, billing, quotas, tenant
+from speaking_reviewer.api import assessments, audio, billing, quotas, references, tenant
 from speaking_reviewer.openapi_export import tenant_openapi
 
 DOC = (Path(__file__).parents[1] / "docs/API.md").read_text()
 EXAMPLES = re.findall(r"<!-- answer: (\w+) (\S+) (\d+) -->\n```json\n(.*?)```", DOC, re.S)
-ROUTERS = (tenant.router, assessments.router, audio.router, quotas.router, billing.tenant_router)
+ROUTERS = (tenant.router, assessments.router, audio.router, references.router, quotas.router, billing.tenant_router)
 ROUTES = {(m, r.path): r for router in ROUTERS for r in router.routes for m in r.methods}
 
 

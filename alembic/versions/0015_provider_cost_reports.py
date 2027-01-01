@@ -37,6 +37,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_constraint("ck_ledger_cost_not_negative", "usage_ledger")
-    op.drop_table("provider_readings")
-    op.drop_table("provider_cost_reports")
+    raise RuntimeError("the providers' own cost reports are never dropped")

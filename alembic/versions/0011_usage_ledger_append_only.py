@@ -23,5 +23,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER append_only ON usage_ledger")
-    op.execute("DROP FUNCTION refuse_rewrite()")
+    raise RuntimeError("the usage ledger stays append-only")

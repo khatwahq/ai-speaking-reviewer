@@ -30,6 +30,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("tenant_setting_changes")
-    for table, name in reversed(COLUMNS):
-        op.drop_column(table, name)
+    raise RuntimeError("the history of every client's settings is never dropped")

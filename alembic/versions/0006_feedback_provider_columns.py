@@ -18,5 +18,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    for name in ("feedback_tokens_out", "feedback_tokens_cached", "feedback_tokens_in", "feedback_provider"):
-        op.drop_column("usage_ledger", name)
+    raise RuntimeError("usage_ledger is append-only: its columns are never dropped")

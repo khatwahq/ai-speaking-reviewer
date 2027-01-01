@@ -23,4 +23,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table('student_extras')
+    raise RuntimeError("the extra minutes given to students are never dropped")

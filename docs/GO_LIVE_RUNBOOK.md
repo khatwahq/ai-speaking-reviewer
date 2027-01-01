@@ -25,7 +25,7 @@ owner tags a commit that is on `main` with green CI. The *Release image* workflo
 ## 2. Files on the server (ops)
 Docker with Compose is installed, the firewall allows 80, 443 and SSH only. As the unprivileged user, in `~/ai`, copy the
 repository's `deploy/` directory and nothing else. If the package is private, log in with a token that can only read
-packages: `docker login ghcr.io -u <user> --password-stdin` (paste the token, then Ctrl-D).
+packages: `docker login ghcr.io -u <user>` (paste the token at `Password:`; nothing shows on the screen).
 
 ```
 cd ~/ai && bash deploy/init-env.sh

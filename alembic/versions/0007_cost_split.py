@@ -15,5 +15,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("usage_ledger", "feedback_cost_micro_usd")
-    op.drop_column("usage_ledger", "speech_cost_micro_usd")
+    raise RuntimeError("usage_ledger is append-only: its columns are never dropped")

@@ -269,7 +269,7 @@ def test_the_panel_sees_the_tier_and_the_minutes(client, db, monkeypatch):
     _use(db, 5 * MIN)
     assert _row(client, monkeypatch, azure_speech_tier="auto", **both)["tier"] == "S0"
     f0 = _row(client, monkeypatch, azure_speech_tier="F0", azure_speech_key_free=FREE)
-    assert (f0["tier"], f0["configured"], f0["key_last4"]) == ("F0", True, "free")
+    assert (f0["tier"], f0["configured"], f0["key_last4"]) == ("F0", True, None)
     assert _row(client, monkeypatch, azure_speech_tier="auto", azure_speech_key_free=FREE)["configured"] is False
 
 

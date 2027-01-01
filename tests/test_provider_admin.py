@@ -52,7 +52,7 @@ def test_status_shows_settings_but_never_a_key(client, configure):
     assert providers["azure_speech"] == {
         "id": "azure_speech",
         "configured": True,
-        "key_last4": "azur",
+        "key_last4": None,
         "role": "primary",
         "region": "southafricanorth",
         "model": None,
@@ -76,8 +76,8 @@ def test_status_shows_settings_but_never_a_key(client, configure):
         "waiting_since": None,
     }
     an, ds = providers["anthropic"], providers["deepseek"]
-    assert (an["role"], an["model"], an["key_last4"]) == ("primary", "claude-haiku-5-5", "clau")
-    assert (ds["role"], ds["configured"], ds["key_last4"]) == ("fallback", True, None)  # too short to show any of it
+    assert (an["role"], an["model"], an["key_last4"]) == ("primary", "claude-haiku-5-5", None)
+    assert (ds["role"], ds["configured"], ds["key_last4"]) == ("fallback", True, None)
     assert AZ not in raw and AN not in raw and "short-key" not in raw
 
 
@@ -105,7 +105,7 @@ def test_openai_is_listed_only_once_it_is_used(client, configure):
     assert [p["id"] for p in spend] == ["azure_speech", "anthropic", "deepseek"]
     configure(openai_api_key="openai-key-openai-key")
     row = _list(client)[0]["openai"]
-    assert (row["role"], row["model"], row["key_last4"]) == ("off", "gpt-6-luna", "-key")
+    assert (row["role"], row["model"], row["key_last4"]) == ("off", "gpt-6-luna", None)
     assert all("openai" in found for found in ids())
     configure(openai_api_key="openai-key-openai-key", feedback_providers="openai,anthropic")
     assert _list(client)[0]["openai"]["role"] == "primary"

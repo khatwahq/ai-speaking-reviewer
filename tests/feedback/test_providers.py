@@ -233,3 +233,19 @@ def test_alert_includes_the_anthropic_message_but_not_the_key(caplog):
         generate_feedback(DATA, FeedbackChain([client_for(lambda req: httpx2.Response(400, json=body))]))
     alert = next(x.getMessage() for x in caplog.records if x.levelname == "CRITICAL")
     assert "thinking is not supported here" in alert and KEY not in alert
+
+
+def test_more_providers_never_make_a_recording_wait_longer():
+    """48 s for all tries together: with more, a slow evening would look like a stuck worker to the healthcheck."""
+    two = {"anthropic_api_key": KEY, "deepseek_api_key": "sk-ds", "feedback_timeout_seconds": 12}
+    chain = "anthropic,deepseek,openai,template"
+
+    def waits(**kw):
+        anthropic, *others = build_chain(Settings(_env_file=None, **kw)).clients
+        return [anthropic._sdk.timeout, *(c._timeout for c in others)]
+
+    assert waits(**two) == [12, 12]
+    assert waits(**two, feedback_providers=chain) == [12, 12]  # OpenAI without a key takes no time
+    three = two | {"feedback_providers": chain, "openai_api_key": "sk-oa"}
+    assert waits(**three) == [8, 8, 8]
+    assert waits(**three | {"feedback_timeout_seconds": 5}) == [5, 5, 5]

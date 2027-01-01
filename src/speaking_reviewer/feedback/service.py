@@ -14,6 +14,7 @@ from .voice import UNHEARD, UNHEARD_TEXT, compose, enforce, level, parse
 
 log = logging.getLogger(__name__)
 TRIES = 2  # an unusable answer is asked for once more, then the next provider
+LONGEST_SECONDS = 48  # every try of every provider together: keeps a recording under the worker's 120 s (config.py)
 
 
 class FeedbackClient(Protocol):
@@ -73,10 +74,7 @@ BUILDERS = {
 }
 
 
-def build_chain(
-    settings: Settings, observe: Observer = ignore, lost: uncharged.Recorder = uncharged.ignore
-) -> FeedbackChain | None:
-    """The configured providers that have a key, in order. None = nothing to call, use the template."""
+def _clients(settings: Settings) -> list[FeedbackClient]:
     clients = []
     for name in settings.feedback_chain():
         if name == "template":
@@ -84,6 +82,16 @@ def build_chain(
         client = BUILDERS[name](settings)
         if client is not None:
             clients.append(client)
+    return clients
+
+
+def build_chain(
+    settings: Settings, observe: Observer = ignore, lost: uncharged.Recorder = uncharged.ignore
+) -> FeedbackChain | None:
+    """The configured providers that have a key, in order. None = nothing to call, use the template."""
+    clients = _clients(settings)
+    if clients and settings.feedback_timeout_seconds > (share := LONGEST_SECONDS / (TRIES * len(clients))):
+        clients = _clients(settings.model_copy(update={"feedback_timeout_seconds": share}))
     return FeedbackChain(clients, observe, lost) if clients else None
 
 

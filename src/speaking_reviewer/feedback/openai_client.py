@@ -22,7 +22,12 @@ class OpenAIFeedbackClient(DeepSeekFeedbackClient):
     def from_settings(cls, settings) -> "OpenAIFeedbackClient | None":
         if not settings.openai_api_key:
             return None
-        client = cls(settings.openai_api_key, settings.openai_base_url, settings.openai_model)
+        client = cls(
+            settings.openai_api_key,
+            settings.openai_base_url,
+            settings.openai_model,
+            timeout=settings.feedback_timeout_seconds,
+        )
         client._prices = (
             settings.openai_price_cache_read_micro_usd,
             settings.openai_price_input_micro_usd,

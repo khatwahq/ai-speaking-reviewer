@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     azure_speech_region: str = ""
     # For a fault that must not wait for new code: the whole address of the recognition call, and how long to wait.
     # At the limits a recording stays under the worker's 120 s healthcheck: 30 (free tier's line) + 40 + 2 x 2 x 12.
+    # With a third feedback provider each try gets at most 8 s (build_chain), so the sum stays the same.
     azure_speech_endpoint: str = ""
     azure_timeout_seconds: float = Field(default=30, ge=5, le=40)
     feedback_timeout_seconds: float = Field(default=8, ge=3, le=12)  # each try, whichever provider writes

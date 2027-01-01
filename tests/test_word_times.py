@@ -3,7 +3,7 @@
 import pytest
 
 from speaking_reviewer.providers import WordResult
-from speaking_reviewer.word_times import place, same_text, split
+from speaking_reviewer.word_times import number, place, same_text, split
 
 
 def heard(words):
@@ -72,3 +72,27 @@ def test_a_long_text_of_numbers_is_placed_quickly():
 @pytest.mark.parametrize(("words", "same"), [("a -b", True), ("a -b -c", False), ("+x +y", False), ("", False)])
 def test_half_of_the_text(words, same):
     assert same_text(heard(words)) is same
+
+
+@pytest.mark.parametrize(
+    ("text", "heard", "numbers"),
+    [
+        ("the red fox", "the red fox", [0, 1, 2]),
+        ("a well-known fact", "a well known fact", [0, 1, 1, 2]),  # one of ours, two of theirs
+        ("I have 5 cats", "i have five cats", [0, 1, 2, 3]),
+        ("yes - no", "yes no", [0, 1]),  # a dash is no word
+        ("a b c", "a +um b c", [0, 1, 1, 2]),  # something said in between points at the next word
+        ("a b", "a b +um", [0, 1, 2]),
+        ("a well-known fact", "a +um well known +um fact", [0, 1, 1, 1, 2, 2]),
+        ("can not go", "cannot go", [0, 2]),  # two of ours, one of theirs
+    ],
+)
+def test_each_word_heard_gets_our_number(text, heard, numbers):
+    words = [WordResult(w.lstrip("+"), 90, "Insertion" if w[0] == "+" else "None") for w in heard.split()]
+    assert [index for index, _ in number(text, words)] == numbers
+
+
+def test_a_number_that_is_a_guess_says_so():
+    heard = [WordResult(w, 90, "None") for w in ("cannot", "go")]
+    assert number("can not go", heard) == [(0, False), (2, True)]
+    assert number("a", [WordResult(w, 90, "None") for w in ("x", "y", "z")])[-1][0] == 0  # never outside the text

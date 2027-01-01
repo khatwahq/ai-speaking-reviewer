@@ -108,7 +108,7 @@ Before that (here just submitted):
 | Field | Content |
 | --- | --- |
 | `scores` | `{accuracy, fluency, completeness, overall, prosody}`, each 0 to 100. `prosody` (intonation, stress, rhythm) is `null` unless Khatwa turned it on for your account and the locale is `en-US`; when it is scored, `overall` counts it too, so do not compare `overall` before and after the switch |
-| `word_errors` | list of `{word, type, index, explanation}`; `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
+| `word_errors` | list of `{word, type, index, explanation, note}`; `index` is the word of `reference_text`, counted from 0 between white space (`well-known` is one word, also when two pieces of it are listed); `explanation` is one short Egyptian-Arabic sentence (at most 90 characters) saying what is wrong with the word and how to fix it, written in the same AI call as `evaluation` (a fixed sentence per error type when the AI is unavailable); absent (`null`) on results made before it existed |
 | `evaluation` | short Egyptian-Arabic text for the student, at most 480 characters, the same voice whichever AI wrote it ([KHATWA_VOICE.md](KHATWA_VOICE.md)) |
 | `transcript` | what was heard; returned to you only, never sent to the text model |
 | `notice` | `null`, or one Arabic sentence for the student while Khatwa has paused the service: the recording is safe and waits. It can stand beside `queued` and `under_review`; show it instead of your own "under review" text |
@@ -118,7 +118,7 @@ Before that (here just submitted):
 | `rhythm_score` | 0 to 100: the share of judged places that are `matched` (the last word is never counted), or `null` |
 | `rhythm_error` | empty, or why the teacher's marks were not used (a code of `POST /v1/rhythm/check`) |
 | `fluency_without_rhythm` | `null`, or the fluency before the pauses were counted in. Only when the teacher sent `count_in_fluency: true` and something could be judged; `scores.fluency` is then half fluency, half `rhythm_score`. `overall` never changes |
-| `word_errors[].note` | the teacher's note on that word, as it was sent, or `null`; always `null` when the provider split or joined words of the text, because the numbers would not fit |
+| `word_errors[].note` | the teacher's note on that word, as it was sent, or `null`; also `null` when it is not certain which word of the text was meant |
 | `billed_seconds` | the assessed (silence-trimmed) duration that was charged |
 
 ### `POST /v1/rhythm/check`
@@ -153,7 +153,9 @@ assessment; `en-US` when left out).
 The same `reference_id` with the same text, locale and file returns the same object and charges nothing. With another
 text, locale or file it is 409: a new recording or a changed text needs a new `reference_id`.
 
-429 `detail`: `tenant_quota_exceeded`. The seconds of speech come from the tenant pool and from no student; while it is
+429 `detail`: `tenant_quota_exceeded`, or `too_many_references`: 10 of your recordings are being
+worked on or failed within the last hour for what is in them (nobody is charged for those, so they are limited). `Retry-After`
+says how many seconds to wait. The seconds of speech come from the tenant pool and from no student; while it is
 processed it holds 30 s of the pool, like an attempt. A failed recording is never charged.
 
 <!-- answer: POST /v1/references 202 -->
@@ -200,7 +202,8 @@ The same object, here when it is done:
   be told apart with certainty: hide its play button.
 - `duration_ms` and the times are in the file you sent, the silence at its start included.
 - `error` of a `failed` one: `no_speech`; `does_not_match` (fewer than half of the text was heard: probably another
-  sentence); `not_available` (given up: send it again with a new `reference_id`).
+  sentence); `not_available` (given up). **Every failed recording needs a new `reference_id`**, also when the same file is sent
+  again: the old one keeps its answer.
 
 ## Quotas
 The service is the source of truth. A cycle starts on the tenant's own day (1 to 31; a month without that day starts on

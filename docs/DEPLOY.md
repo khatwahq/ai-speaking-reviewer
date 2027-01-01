@@ -110,4 +110,5 @@ attempt. A 5xx or timeout is only a warning. A reply cut at max_tokens logs a wa
   runbook tests a restore.
 - Changing `AISR_KEY_PEPPER` invalidates all tenant API keys. Rotate an API key by creating a new one, switching the LMS,
   then revoking the old one.
-- Open decisions before launch: retention period for recordings and recording-consent text (owner and his lawyer).
+- Open decisions (owner and his lawyer): how long students' recordings are kept, how long teachers' recordings are kept (also those
+  of a question that was changed or deleted), and the recording-consent text. Until then everything is kept.

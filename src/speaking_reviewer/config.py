@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     azure_speech_region: str = ""
     # For a fault that must not wait for new code: the whole address of the recognition call, and how long to wait.
     # At the limits a recording stays under the worker's 120 s healthcheck: 30 (free tier's line) + 40 + 2 x 2 x 12.
+    # With a third feedback provider each try gets at most 8 s (build_chain), so the sum stays the same.
     azure_speech_endpoint: str = ""
     azure_timeout_seconds: float = Field(default=30, ge=5, le=40)
     feedback_timeout_seconds: float = Field(default=8, ge=3, le=12)  # each try, whichever provider writes
@@ -75,6 +76,15 @@ class Settings(BaseSettings):
     deepseek_price_cache_hit_micro_usd: int = 6_000
     deepseek_price_cache_miss_micro_usd: int = 300_000
     deepseek_price_output_micro_usd: int = 1_200_000
+    # OpenAI. Used only when its key is set and "openai" is in the feedback order. Micro-USD per 1M tokens: $0.10
+    # input, $0.50 output, $0.01 cached, $0.125 cache write. Source: developers.openai.com/api/docs/pricing (25 Dec).
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_model: str = "gpt-6-luna"
+    openai_price_input_micro_usd: int = 100_000
+    openai_price_output_micro_usd: int = 500_000
+    openai_price_cache_read_micro_usd: int = 10_000
+    openai_price_cache_write_micro_usd: int = 125_000
 
     settings_version: int = 0  # set by runtime.py, never by .env: the version of the panel's changes on top of it
 
@@ -90,10 +100,20 @@ class Settings(BaseSettings):
         """The configured provider names in order. An unknown name stops the service at startup (a typo must not
         silently turn the AI off)."""
         names = [n.strip().lower() for n in self.feedback_providers.split(",") if n.strip()]
-        unknown = [n for n in names if n not in ("anthropic", "deepseek", "template")]
+        unknown = [n for n in names if n not in ("anthropic", "deepseek", "openai", "template")]
         if unknown:
             raise RuntimeError("AISR_FEEDBACK_PROVIDERS: unknown provider " + ", ".join(unknown))
         return names
+
+    def ai_chain(self) -> list[str]:
+        """The providers that can be called: nothing after "template" ever is."""
+        names = self.feedback_chain()
+        return names[: names.index("template")] if "template" in names else names
+
+    @property
+    def uses_openai(self) -> bool:
+        """Ask it of runtime.read(): the panel's order counts, not only .env."""
+        return bool(self.openai_api_key) or "openai" in self.ai_chain()
 
     def require_secrets(self) -> None:
         """Fail fast at startup: without these the service cannot authenticate anyone (names only, never values)."""
@@ -114,6 +134,7 @@ class Settings(BaseSettings):
             "anthropic_api_key",
             "anthropic_admin_key",
             "deepseek_api_key",
+            "openai_api_key",
         )
         comments = ["AISR_" + name.upper() for name in keys if getattr(self, name).lstrip().startswith("#")]
         if comments:

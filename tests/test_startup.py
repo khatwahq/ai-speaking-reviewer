@@ -62,6 +62,7 @@ def test_worker_touches_its_heartbeat_file(monkeypatch, tmp_path):
         "anthropic_api_key",
         "anthropic_admin_key",
         "deepseek_api_key",
+        "openai_api_key",
     ],
 )
 def test_a_template_comment_is_not_accepted_as_a_key(name):

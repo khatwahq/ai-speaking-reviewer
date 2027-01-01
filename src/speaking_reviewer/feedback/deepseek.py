@@ -35,6 +35,7 @@ def compute_cost_micro_usd(
 class DeepSeekFeedbackClient:
     name = "deepseek"
     label = "DeepSeek"
+    ping_tokens = 1
 
     def __init__(
         self,
@@ -72,8 +73,8 @@ class DeepSeekFeedbackClient:
         )
 
     def ping(self) -> int:
-        """The smallest real call (one output token) with the same key, model and parameters. Returns its cost."""
-        return self._usage(self._post("ping", 1))[3]
+        """The smallest real call with the same key, model and parameters. Returns its cost."""
+        return self._usage(self._post("ping", self.ping_tokens))[3]
 
     def _usage(self, body: dict) -> tuple[int, int, int, int]:
         """(cached input, other input, output) tokens and what they cost."""

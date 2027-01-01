@@ -43,6 +43,12 @@ PRICES = {
         "price_output": "deepseek_price_output_micro_usd",
         "price_cached_input": "deepseek_price_cache_hit_micro_usd",
     },
+    "openai": {
+        "price_input": "openai_price_input_micro_usd",
+        "price_output": "openai_price_output_micro_usd",
+        "price_cached_input": "openai_price_cache_read_micro_usd",
+        "price_cache_write": "openai_price_cache_write_micro_usd",
+    },
 }
 
 
@@ -61,11 +67,6 @@ class Spec:
     min: int | None = None
     max: int | None = None
     choices: tuple[str, ...] | None = None
-
-
-def _chain(s: Settings) -> list[str]:
-    names = s.feedback_chain()
-    return names[: names.index("template")] if "template" in names else names  # nothing after it is ever called
 
 
 def _check_chain(value: Any) -> str | None:
@@ -161,7 +162,7 @@ SPECS: dict[str, Spec] = {
     ),
     "feedback.chain": Spec(  # an empty list = only our template
         type="list",
-        default=_chain,
+        default=Settings.ai_chain,
         check=_check_chain,
         use=lambda v: {"feedback_providers": ",".join([*v, "template"])},
         configured=lambda v, s: all(getattr(s, f"{name}_api_key") for name in v),

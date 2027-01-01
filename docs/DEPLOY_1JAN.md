@@ -151,8 +151,8 @@ Leave `POSTGRES_PASSWORD`, `AISR_ADMIN_KEY` and `AISR_KEY_PEPPER` as they are: t
 stat -c %a deploy/.env
 awk -F= '/^[A-Z]/ {print ($2 == "" ? "EMPTY" : "set  "), $1}' deploy/.env
 ```
-You must see: `600`, and `EMPTY` only for `AISR_AZURE_SPEECH_KEY`, `AISR_ANTHROPIC_ADMIN_KEY` and, if you skip it,
-`AISR_DEEPSEEK_API_KEY`.
+You must see: `600`, and `EMPTY` only for `AISR_AZURE_SPEECH_KEY`, `AISR_ANTHROPIC_ADMIN_KEY`, `AISR_OPENAI_API_KEY`
+and, if you skip it, `AISR_DEEPSEEK_API_KEY`.
 
 **[AI user]** save two values in your password manager now; nobody may be watching the screen:
 ```sh

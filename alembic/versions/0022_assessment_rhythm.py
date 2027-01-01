@@ -16,4 +16,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("assessments", "rhythm")
+    raise RuntimeError("the marks that a result was judged against are never dropped")

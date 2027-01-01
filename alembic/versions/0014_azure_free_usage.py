@@ -26,4 +26,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("azure_free_usage")
+    raise RuntimeError("the free tier's used minutes are never dropped")

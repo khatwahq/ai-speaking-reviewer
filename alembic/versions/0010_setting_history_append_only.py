@@ -25,6 +25,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("DROP TRIGGER append_only ON tenant_setting_changes")
-    op.execute("DROP FUNCTION tenant_setting_changes_append_only()")
-    op.alter_column("tenant_setting_changes", "changed_by", nullable=True)
+    raise RuntimeError("the history of the settings stays append-only")

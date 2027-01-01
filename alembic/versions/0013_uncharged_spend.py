@@ -27,4 +27,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("uncharged_spend")
+    raise RuntimeError("money spent without a charge is never dropped")
